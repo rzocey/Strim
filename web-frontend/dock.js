@@ -14,10 +14,8 @@ Object.assign(app, {
   uiPrefs: {
     showBackdrop: true,
     titleLogo: true,
-    similarShowcase: true,
-    cwWideCard: true,
     randomHome: true,
-    showcaseLimit: 20,
+    showcaseLimit: 24,
     turnOffAutoSlide: false,
     turnOffAnim: false,
     backdropQuality: "high",
@@ -70,24 +68,21 @@ Object.assign(app, {
     pre.src = this.getImg(path, "backdrop");
     if (pre.complete && pre.naturalWidth > 0) finish(onLoadCb, pre.src);
   },
-  hidePageReloadOverlay() {
-    if (document.documentElement.classList.contains("page-reloading")) {
-      document.documentElement.classList.remove("page-reloading");
-    }
-    const el = this.$g("page-reload-overlay");
-    if (el) el.style.display = "none";
+  _scrollToY(y) {
+    window.scrollTo({ top: y, left: 0, behavior: "instant" });
+    document.documentElement.scrollTop = y;
+    document.body.scrollTop = y;
+    if (document.scrollingElement) document.scrollingElement.scrollTop = y;
   },
   forceScrollTop(aggressive = false) {
-    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-    document.documentElement.scrollTop = 0;
-    document.body.scrollTop = 0;
+    this._scrollToY(0);
     if (aggressive) {
       requestAnimationFrame(() => {
-        this.forceScrollTop(false);
-        requestAnimationFrame(() => this.forceScrollTop(false));
+        this._scrollToY(0);
+        requestAnimationFrame(() => this._scrollToY(0));
       });
-      setTimeout(() => this.forceScrollTop(false), 50);
-      setTimeout(() => this.forceScrollTop(false), 150);
+      setTimeout(() => this._scrollToY(0), 50);
+      setTimeout(() => this._scrollToY(0), 150);
     }
   },
   getScrollY() {
@@ -102,13 +97,7 @@ Object.assign(app, {
   },
   restoreScroll(targetY) {
     if (!targetY || targetY <= 0) return;
-    const apply = () => {
-      window.scrollTo({ top: targetY, left: 0, behavior: "instant" });
-      document.documentElement.scrollTop = targetY;
-      document.body.scrollTop = targetY;
-      if (document.scrollingElement)
-        document.scrollingElement.scrollTop = targetY;
-    };
+    const apply = () => this._scrollToY(targetY);
     apply();
     requestAnimationFrame(apply);
     setTimeout(apply, 30);
@@ -165,7 +154,7 @@ Object.assign(app, {
         ...data,
       };
       this.uiPrefs.randomHome = true;
-      this.uiPrefs.showcaseLimit = 20;
+      this.uiPrefs.showcaseLimit = 24;
     }
     this.applyUiPrefs();
   },
@@ -180,8 +169,6 @@ Object.assign(app, {
     [
       ["pref-show-backdrop", "showBackdrop"],
       ["pref-title-logo", "titleLogo"],
-      ["pref-similar-showcase", "similarShowcase"],
-      ["pref-cw-wide-card", "cwWideCard"],
       ["pref-turn-off-auto-slide", "turnOffAutoSlide"],
       ["pref-turn-off-anim", "turnOffAnim"],
     ].forEach(([id, prop]) => {
@@ -234,11 +221,9 @@ Object.assign(app, {
       if (siHero) siHero.style.opacity = "1";
       if (this.currentShow && this.currentView === "showinfo") {
         const reqId = this.siReqId;
-        const pre = new Image();
-        pre.src = this.getImg(siBds[0], "backdrop");
-        pre.onload = () => {
+        this.preloadBg(siBds[0], (src) => {
           if (reqId !== this.siReqId || this.currentView !== "showinfo") return;
-          const bgUrl = "url('" + pre.src + "')";
+          const bgUrl = "url('" + src + "')";
           if (siBg) {
             siBg.style.backgroundImage = bgUrl;
             siBg.style.opacity = "1";
@@ -247,7 +232,7 @@ Object.assign(app, {
             siBlur.style.backgroundImage = bgUrl;
             siBlur.style.opacity = "1";
           }
-        };
+        });
         if (siBds.length > 1) {
           let sIdx = 0;
           this.siHeroTimer = setInterval(() => {
@@ -257,9 +242,7 @@ Object.assign(app, {
               return;
             }
             sIdx = (sIdx + 1) % siBds.length;
-            const nextImg = new Image();
-            nextImg.src = this.getImg(siBds[sIdx], "backdrop");
-            nextImg.onload = () => {
+            this.preloadBg(siBds[sIdx], (src) => {
               if (reqId !== this.siReqId || this.currentView !== "showinfo")
                 return;
               if (siBg) siBg.style.opacity = "0.2";
@@ -267,7 +250,7 @@ Object.assign(app, {
               setTimeout(() => {
                 if (reqId !== this.siReqId || this.currentView !== "showinfo")
                   return;
-                const nextBgUrl = "url('" + nextImg.src + "')";
+                const nextBgUrl = "url('" + src + "')";
                 if (siBg) {
                   siBg.style.backgroundImage = nextBgUrl;
                   siBg.style.opacity = "1";
@@ -277,7 +260,7 @@ Object.assign(app, {
                   siBlur.style.opacity = "1";
                 }
               }, 200);
-            };
+            });
           }, 7000);
         }
       }
@@ -303,10 +286,7 @@ Object.assign(app, {
       this.updateActiveImageQualities(key);
     } else if (key === "showBackdrop") {
       this.applyShowinfoBackdropPref(val);
-    } else if (key === "cwWideCard") {
-      this.updateContinueWatching();
-      if (this.currentView === "history") this.loadHistoryView("watch");
-    } else if (key === "titleLogo" || key === "similarShowcase") {
+    } else if (key === "titleLogo") {
       if (this.currentView === "showinfo" && this.currentShow) {
         this.openShowinfo(
           this.currentShow.id,
@@ -314,50 +294,36 @@ Object.assign(app, {
           false,
           false,
         );
-      } else if (this.currentView === "home" && key === "titleLogo") {
+      } else if (this.currentView === "home") {
         if (this.heroItems && this.heroItems.length > 0)
           this.setHero(this.heroIdx);
       }
     }
   },
   swapImageTargets(elements, tmdbSize, aniSize = null) {
+    const swapUrl = (u) => {
+      if (tmdbSize && u.includes("image.tmdb.org/t/p/"))
+        return u.replace(/\/t\/p\/(w\d+|original)\//, `/t/p/${tmdbSize}/`);
+      if (
+        aniSize &&
+        u.includes("anilist.co/file/anilistcdn/media/anime/cover/")
+      )
+        return u.replace(
+          /\/cover\/(medium|large|extraLarge)\//,
+          `/cover/${aniSize}/`,
+        );
+      return u;
+    };
     (elements || []).forEach((el) => {
       if (!el) return;
       if (el.tagName === "IMG") {
         const src = el.getAttribute("src") || el.src || "";
-        if (!src) return;
-        if (src.includes("image.tmdb.org/t/p/") && tmdbSize) {
-          const next = src.replace(
-            /\/t\/p\/(w\d+|original)\//,
-            `/t/p/${tmdbSize}/`,
-          );
-          if (next !== src) el.src = next;
-        } else if (
-          src.includes("anilist.co/file/anilistcdn/media/anime/cover/") &&
-          aniSize
-        ) {
-          const next = src.replace(
-            /\/cover\/(medium|large|extraLarge)\//,
-            `/cover/${aniSize}/`,
-          );
-          if (next !== src) el.src = next;
-        }
+        const next = src ? swapUrl(src) : "";
+        if (next && next !== src) el.src = next;
       } else if (el.style && el.style.backgroundImage) {
         const bg = el.style.backgroundImage;
-        if (bg.includes("image.tmdb.org/t/p/") && tmdbSize) {
-          el.style.backgroundImage = bg.replace(
-            /\/t\/p\/(w\d+|original)\//,
-            `/t/p/${tmdbSize}/`,
-          );
-        } else if (
-          bg.includes("anilist.co/file/anilistcdn/media/anime/cover/") &&
-          aniSize
-        ) {
-          el.style.backgroundImage = bg.replace(
-            /\/cover\/(medium|large|extraLarge)\//,
-            `/cover/${aniSize}/`,
-          );
-        }
+        const next = swapUrl(bg);
+        if (next !== bg) el.style.backgroundImage = next;
       }
     });
   },
@@ -432,17 +398,14 @@ Object.assign(app, {
         this.heroItems &&
         this.heroItems[this.heroIdx]?.backdrop_path
       ) {
-        const hPath = this.heroItems[this.heroIdx].backdrop_path;
-        const hBg = this.$g("hero-bg");
-        const hBlur = this.$g("hero-blur-bg");
-        const pre = new Image();
-        pre.src = this.getImg(hPath, "backdrop");
-        pre.onload = () => {
+        const hBg = this.$g("hero-bg"),
+          hBlur = this.$g("hero-blur-bg");
+        this.preloadBg(this.heroItems[this.heroIdx].backdrop_path, (src) => {
           if (this.currentView === "home") {
-            if (hBg) hBg.style.backgroundImage = `url('${pre.src}')`;
-            if (hBlur) hBlur.style.backgroundImage = `url('${pre.src}')`;
+            if (hBg) hBg.style.backgroundImage = `url('${src}')`;
+            if (hBlur) hBlur.style.backgroundImage = `url('${src}')`;
           }
-        };
+        });
       }
       if (this.currentView === "showinfo" && this.currentShow) {
         const allBds = (this.currentShow.images?.backdrops || []).filter(
@@ -457,12 +420,10 @@ Object.assign(app, {
           this.currentShow.backdrop_path;
         const siHero = this.$g("si-hero");
         if (siHero && path) {
-          const pre = new Image();
-          pre.src = this.getImg(path, "backdrop");
-          pre.onload = () => {
+          this.preloadBg(path, (src) => {
             if (this.currentView === "showinfo" && siHero)
-              siHero.style.backgroundImage = `url('${pre.src}')`;
-          };
+              siHero.style.backgroundImage = `url('${src}')`;
+          });
         }
       }
     } else if (key === "logoQuality") {
@@ -529,27 +490,44 @@ Object.assign(app, {
       document.body.classList.remove("modal-open");
     }
   },
-  closeOptionsSheet(e, fromPopState = false) {
+  _closeHistoryModal(
+    modalId,
+    stateKey,
+    e = null,
+    fromPop = false,
+    closeSel = null,
+    onClosed = null,
+  ) {
     if (
       e &&
       e.target &&
-      e.target.id !== "options-sheet-overlay" &&
-      !e.target.classList.contains("sheet-close-btn") &&
-      !e.target.closest(".sheet-close-btn")
+      e.target.id !== modalId &&
+      (!closeSel || !e.target.closest(closeSel))
     )
-      return;
-    const el = this.$g("options-sheet-overlay");
-    if (!el || !el.classList.contains("active")) return;
+      return false;
+    const el = this.$g(modalId);
+    if (!el || !el.classList.contains("active")) return false;
     if (
-      !fromPopState &&
+      !fromPop &&
       window.history.state &&
-      window.history.state.modal === "options_sheet"
+      window.history.state.modal === stateKey
     ) {
       window.history.back();
-      return;
+      return false;
     }
     el.classList.remove("active");
     this.syncModalOpen();
+    if (onClosed) onClosed(el);
+    return true;
+  },
+  closeOptionsSheet(e, fromPopState = false) {
+    this._closeHistoryModal(
+      "options-sheet-overlay",
+      "options_sheet",
+      e,
+      fromPopState,
+      ".sheet-close-btn",
+    );
   },
   openOption(target) {
     const el = this.$g("options-sheet-overlay");
@@ -589,42 +567,28 @@ Object.assign(app, {
         name === "trailer" &&
         e &&
         e.target &&
-        !e.target.classList.contains("trailer-close-btn") &&
         !e.target.closest(".trailer-close-btn")
       )
         return;
-      if (
-        e &&
-        e.target &&
-        e.target.id !== modalId &&
-        !e.target.classList.contains("trailer-close-btn") &&
-        !e.target.closest(".trailer-close-btn") &&
-        !e.target.classList.contains("sheet-close-btn") &&
-        !e.target.closest(".sheet-close-btn")
-      )
-        return;
-      const el = this.$g(modalId);
-      if (!el || !el.classList.contains("active")) return;
-      if (name === "trailer") {
-        const wrap = el ? el.querySelector(".trailer-iframe-wrapper") : null;
-        if (this.trailerTimer) {
-          clearTimeout(this.trailerTimer);
-          this.trailerTimer = null;
-        }
-        if (wrap)
-          wrap.innerHTML =
-            '<div class="dots-loader" id="trailer-loader" style="display:none;"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><iframe id="trailer-iframe" src="about:blank" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>';
-      }
-      if (
-        !fromPopState &&
-        window.history.state &&
-        window.history.state.modal === name
-      ) {
-        window.history.back();
-        return;
-      }
-      el.classList.remove("active");
-      this.syncModalOpen();
+      this._closeHistoryModal(
+        modalId,
+        name,
+        e,
+        fromPopState,
+        ".trailer-close-btn, .sheet-close-btn",
+        (el) => {
+          if (name === "trailer") {
+            const wrap = el.querySelector(".trailer-iframe-wrapper");
+            if (this.trailerTimer) {
+              clearTimeout(this.trailerTimer);
+              this.trailerTimer = null;
+            }
+            if (wrap)
+              wrap.innerHTML =
+                '<div class="dots-loader" id="trailer-loader" style="display:none;"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><iframe id="trailer-iframe" src="about:blank" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>';
+          }
+        },
+      );
       return;
     }
     if (name === "customize") this.applyUiPrefs();
@@ -661,20 +625,16 @@ Object.assign(app, {
       .forEach((v) => v.classList.remove("active"));
     const targetEl = this.$g(`view-${viewId}`);
     if (targetEl) targetEl.classList.add("active");
-    if (viewId !== "explore") {
-      document.body.classList.remove("explore-hub-open");
-      document.documentElement.classList.remove("explore-hub-open");
-    }
-    if (viewId !== "mylist") {
-      document.body.classList.remove("mylist-hub-open");
-      document.documentElement.classList.remove("mylist-hub-open");
-    }
     const btns = document.querySelectorAll(".nav-btn");
     btns.forEach((btn) => btn.classList.remove("active"));
     if (navKey !== null) {
       const btnMap = { home: 0, explore: 1, mylist: 2, search: 3 };
       const idx = btnMap[navKey];
-      if (idx !== undefined && btns[idx]) btns[idx].classList.add("active");
+      const isHomeReady =
+        navKey !== "home" ||
+        Boolean(this.$g("view-home")?.classList.contains("loaded"));
+      if (idx !== undefined && btns[idx] && isHomeReady)
+        btns[idx].classList.add("active");
     }
   },
   switchHeaderAnimation: function (
@@ -727,11 +687,6 @@ Object.assign(app, {
   autoNextTriggered: false,
   fsTimer: null,
   tmdbLangMap: null,
-  fetchTmdbLanguages: async function () {
-    if (this.tmdbLangMap) return this.tmdbLangMap;
-    await this.fetchLanguages();
-    return this.tmdbLangMap || {};
-  },
   getLanguageName: function (code) {
     if (!code) return "";
     const c = String(code).toLowerCase().trim();
@@ -904,16 +859,25 @@ Object.assign(app, {
     this.setupImageFade();
     this.setupScrollRowArrows();
     this.applyNavPosition();
+    const gNav = document.querySelector(".glass-nav");
+    if (gNav) gNav.classList.add("nav-ready");
     this.setupNavDrag();
     this.setupMinNavIdle();
-    window.addEventListener("resize", () => {
-      this.updateArrows();
-      const isPort = window.matchMedia("(orientation: portrait)").matches;
-      if (this.lastPort !== isPort) {
-        this.applyNavPosition(false);
-      }
-      if (this.currentView === "showinfo") this.fitShowinfoMeta();
-    });
+    window.addEventListener(
+      "resize",
+      () => {
+        this.updateArrows();
+        const isPort = window.matchMedia("(orientation: portrait)").matches;
+        if (this.lastPort !== isPort) {
+          this.applyNavPosition(false);
+        }
+        if (this.currentView === "showinfo") this.fitShowinfoMeta();
+        document.querySelectorAll(".comp-net-dropdown").forEach((d) => {
+          if (d.style.display === "block") this.adjustDropPosition(d);
+        });
+      },
+      { passive: true },
+    );
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden")
         this.flushAllPersistentCaches();
@@ -954,31 +918,7 @@ Object.assign(app, {
     window.addEventListener("blur", () => this.collapseSideNav());
     document.addEventListener("fullscreenchange", () => this.collapseSideNav());
     window.addEventListener("popstate", (e) => {
-      const activeModals = [
-        ["custom-prompt", () => this.closeCustomPrompt(null, true)],
-        ["media-lightbox-modal", () => this.closeMediaLightbox(null, true)],
-        ["trailer-modal", () => this.closeTrailer(null, true)],
-        [
-          "storage-modal",
-          () => this.toggleAppModal("storage", false, null, true),
-        ],
-        [
-          "customize-modal",
-          () => this.toggleAppModal("customize", false, null, true),
-        ],
-        ["about-modal", () => this.toggleAppModal("about", false, null, true)],
-        ["person-ep-modal", () => this.closePersonEpisodesModal(null, true)],
-        ["ep-cast-modal", () => this.closeEpisodeCastModal(null, true)],
-        ["list-io-modal", () => this.closeListIoModal(null, true)],
-        ["options-sheet-overlay", () => this.closeOptionsSheet(null, true)],
-      ];
-      for (const [id, closeFn] of activeModals) {
-        const m = this.$g(id);
-        if (m && m.classList.contains("active")) {
-          closeFn();
-          return;
-        }
-      }
+      if (this._closeActiveModal(true)) return;
       if (this.currentView === "watch") {
         this.resetPlayerIframe();
         const showId =
@@ -1019,11 +959,6 @@ Object.assign(app, {
       }
       if (e.state) {
         if (e.state.view === "showinfo") {
-          document.body.classList.remove("explore-hub-open", "mylist-hub-open");
-          document.documentElement.classList.remove(
-            "explore-hub-open",
-            "mylist-hub-open",
-          );
           const isReturningToEpisodes = Boolean(e.state.sub === "episodes");
           const shouldScroll =
             isReturningToEpisodes && Boolean(this.scrollDownOnReturnToShowinfo);
@@ -1172,17 +1107,25 @@ Object.assign(app, {
         popover.style.display !== "none" &&
         !popover.contains(e.target) &&
         !e.target.closest(".bookmark-btn") &&
-        !e.target.closest("#si-bookmark-btn")
+        !e.target.closest("#si-bookmark-btn") &&
+        !e.target.closest("#hero-bookmark-btn")
       ) {
         this.closeAddToListPopover();
       }
     });
     window.addEventListener(
       "scroll",
-      () => {
+      (e) => {
         if (
           this.activePopoverOpenTime &&
           Date.now() - this.activePopoverOpenTime < 100
+        )
+          return;
+        const t = e && e.target;
+        if (
+          t &&
+          t.closest &&
+          (t.closest("#add-to-list-popover") || t.closest(".scroll-row"))
         )
           return;
         if (this.$g("add-to-list-popover")?.style.display !== "none")
@@ -1218,15 +1161,6 @@ Object.assign(app, {
         }
       }
     });
-    window.addEventListener(
-      "resize",
-      () => {
-        document.querySelectorAll(".comp-net-dropdown").forEach((d) => {
-          if (d.style.display === "block") this.adjustDropPosition(d);
-        });
-      },
-      { passive: true },
-    );
     ["input", "focusout"].forEach((evt) => {
       document.addEventListener(evt, (e) => {
         if (e.target && e.target.classList.contains("filter-multi-input")) {
@@ -1236,7 +1170,6 @@ Object.assign(app, {
     });
     this.initPersistentCaches();
     this.initMetaCache();
-    this.fetchTmdbLanguages();
     this.fetchGenres();
     this.fetchCountries();
     this.fetchLanguages();
@@ -1408,17 +1341,11 @@ Object.assign(app, {
   navigate: function (viewId, pushState = true, replaceState = false) {
     if (pushState) this.blockWatchOnBack = false;
     if (viewId !== "watch") this._hasInAppPrev = true;
-    if (viewId !== "explore") {
-      document.body.classList.remove("explore-hub-open");
-      document.documentElement.classList.remove("explore-hub-open");
-    }
-    if (viewId !== "mylist") {
-      document.body.classList.remove("mylist-hub-open");
-      document.documentElement.classList.remove("mylist-hub-open");
-    }
     if (viewId !== "blocklist") {
       const cbm = this.$g("cat-block-menu");
       if (cbm) cbm.style.display = "none";
+      const cbt = this.$g("btn-toggle-cat-block");
+      if (cbt) cbt.classList.remove("active");
     }
     if (viewId !== "home") this.stopRowAutoSlide();
     if (viewId !== "showinfo") {
@@ -1495,11 +1422,8 @@ Object.assign(app, {
       this.searchScrollPos > 0;
     const isReturningHome =
       viewId === "home" && !pushState && this.homeScrollPos > 0;
-    if (!isReturningSimilar && !isReturningSearch && !isReturningHome) {
-      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-      document.documentElement.scrollTop = 0;
-      document.body.scrollTop = 0;
-    }
+    if (!isReturningSimilar && !isReturningSearch && !isReturningHome)
+      this._scrollToY(0);
     this.currentView = viewId;
     this.updateBackBtn(viewId);
     const pageTitle =
@@ -1516,7 +1440,7 @@ Object.assign(app, {
         blocklist: "Block List",
         history: "Watch History",
         browsing: "Browsing History",
-      }[viewId] || "Home";
+      }[viewId] || "Sarkoun - Personalized Media Indexer and Catalog";
     this.syncHistoryUrl(
       { view: viewId },
       pageTitle,
@@ -1529,6 +1453,7 @@ Object.assign(app, {
         this.loadHome();
       } else {
         this.updateContinueWatching();
+        if (typeof this.syncHeroActions === "function") this.syncHeroActions();
         this.startRowAutoSlide();
         this.startHeroTimer();
         if (!pushState && this.homeScrollPos > 0) {
@@ -1537,6 +1462,7 @@ Object.assign(app, {
       }
     } else if (viewId === "explore") {
       this.showExploreHub();
+      this.hidePageReloadOverlay();
     } else if (viewId === "movies") {
       this.selectExploreCategory("movie", false, !pushState);
     } else if (viewId === "shows" || viewId === "series") {
@@ -1553,13 +1479,13 @@ Object.assign(app, {
       this.loadMyList();
     } else if (viewId === "markedaswatched") {
       this.loadMarkedAsWatch();
+      this.hidePageReloadOverlay();
     } else if (viewId === "blocklist") {
-      this.$g("block-search-input").value = "";
-      this.$g("block-search-section").style.display = "none";
-      if (this.$g("block-clear-btn"))
-        this.$g("block-clear-btn").style.display = "none";
+      this.closeBlockTitleSearch();
       const cbm = this.$g("cat-block-menu");
       if (cbm) cbm.style.display = "none";
+      const cbt = this.$g("btn-toggle-cat-block");
+      if (cbt) cbt.classList.remove("active");
       this.loadBlockList();
     } else if (viewId === "search") {
       if (this.similarSearch) {
@@ -1612,39 +1538,47 @@ Object.assign(app, {
       this.$g("block-search-input").focus();
     }
   },
+  _closeActiveModal: function (fromPop = false) {
+    const entries = [
+      ["custom-prompt", () => this.closeCustomPrompt(null, fromPop)],
+      ["media-lightbox-modal", () => this.closeMediaLightbox(null, fromPop)],
+      ["trailer-modal", () => this.closeTrailer(null, fromPop)],
+      ["person-ep-modal", () => this.closePersonEpisodesModal(null, fromPop)],
+      ["ep-cast-modal", () => this.closeEpisodeCastModal(null, fromPop)],
+      ["list-io-modal", () => this.closeListIoModal(null, fromPop)],
+    ];
+    if (fromPop) {
+      entries.splice(
+        3,
+        0,
+        [
+          "storage-modal",
+          () => this.toggleAppModal("storage", false, null, true),
+        ],
+        [
+          "customize-modal",
+          () => this.toggleAppModal("customize", false, null, true),
+        ],
+        ["about-modal", () => this.toggleAppModal("about", false, null, true)],
+      );
+      entries.push([
+        "options-sheet-overlay",
+        () => this.closeOptionsSheet(null, true),
+      ]);
+    }
+    for (const [id, fn] of entries) {
+      const m = this.$g(id);
+      if (m && m.classList.contains("active")) {
+        fn();
+        return true;
+      }
+    }
+    return false;
+  },
   goBack: function () {
     const bBtn = this.$g("global-back-btn");
     if (bBtn) bBtn.blur();
-    const cp = this.$g("custom-prompt");
-    if (cp && cp.classList.contains("active")) {
-      this.closeCustomPrompt(null, false);
-      return;
-    }
-    const ml = this.$g("media-lightbox-modal");
-    if (ml && ml.classList.contains("active")) {
-      this.closeMediaLightbox();
-      return;
-    }
-    const tm = this.$g("trailer-modal");
-    if (tm && tm.classList.contains("active")) {
-      this.closeTrailer(null, false);
-      return;
-    }
-    const pem = this.$g("person-ep-modal");
-    if (pem && pem.classList.contains("active")) {
-      this.closePersonEpisodesModal();
-      return;
-    }
-    const epcm = this.$g("ep-cast-modal");
-    if (epcm && epcm.classList.contains("active")) {
-      this.closeEpisodeCastModal();
-      return;
-    }
-    const liom = this.$g("list-io-modal");
-    if (liom && liom.classList.contains("active")) {
-      this.closeListIoModal(null, false);
-      return;
-    }
+    if (this._closeActiveModal(false)) return;
     const info = this.$g("si-infobox");
     if (info) info.innerHTML = "";
     if (this.currentView === "search") {
@@ -1752,6 +1686,18 @@ Object.assign(app, {
         m: blockPromptMsg,
         fn: (skipGoBack) => app.executeBlockCurrentShow(skipGoBack),
       },
+      blocklist: {
+        m: "Clear all blocked titles and category rules?",
+        fn: () => {
+          app.blocklist = [];
+          app.catBlocklist = [];
+          app.$storeSet("sh_blocklist", app.blocklist);
+          app.$storeSet("sh_cat_blocklist", app.catBlocklist);
+          app.loadBlockList();
+          app.triggerGlobalRefresh();
+          app.showToast("Blocklist cleared.");
+        },
+      },
       markedaswatched: clearWatched,
       clear_cache: {
         m: "Clear all cached data? bookmarks, custom lists, watch history, and preferences will remain safe.",
@@ -1793,19 +1739,7 @@ Object.assign(app, {
     }
   },
   closeCustomPrompt: function (e = null, fromPop = false) {
-    if (e && e.target && e.target.id !== "custom-prompt") return;
-    const cp = this.$g("custom-prompt");
-    if (!cp || !cp.classList.contains("active")) return;
-    if (
-      !fromPop &&
-      window.history.state &&
-      window.history.state.modal === "custom_prompt"
-    ) {
-      window.history.back();
-      return;
-    }
-    cp.classList.remove("active");
-    this.syncModalOpen();
+    this._closeHistoryModal("custom-prompt", "custom_prompt", e, fromPop);
   },
   getHistoryStore: function (type = "watch") {
     return this.$storeGet(
@@ -1847,24 +1781,16 @@ Object.assign(app, {
     if (!isBrowsing) {
       const titleEl = this.$g("history-view-title");
       if (titleEl) titleEl.innerText = "Watch History";
-      const useWide = !this.uiPrefs || this.uiPrefs.cwWideCard !== false;
       const grid = this.$g("history-grid");
       const btn = this.$g("clear-history-btn");
-      if (useWide && hist.length > 0 && grid) {
+      if (hist.length > 0 && grid) {
         grid.classList.add("cw-wide-grid");
         if (btn) btn.style.display = "inline-flex";
         grid.innerHTML = hist
           .map((i) => this.buildContinueWideCard(i))
           .join("");
         this.markImgsLoaded(grid.querySelectorAll("img"));
-        grid.querySelectorAll(".cw-wide-card[data-show-id]").forEach((card) => {
-          const sId = card.getAttribute("data-show-id");
-          const sTitle = card.getAttribute("data-show-title") || "";
-          const sType = card.getAttribute("onclick")?.includes("'tv'")
-            ? "tv"
-            : "movie";
-          this.hydrateContinueWideImg(card, sId, sType, sTitle);
-        });
+        this.hydrateContinueWideCards(grid);
         this.hidePageReloadOverlay();
         return;
       }
@@ -1921,34 +1847,41 @@ Object.assign(app, {
       );
     });
   },
-  switchMyListSub: function () {
-    const sEl = this.$g("mylist-watched-btn");
+  _switchListView: function (
+    fromBtnId,
+    fromTitleId,
+    toTitleId,
+    toBtnId,
+    destView,
+  ) {
+    const sEl = this.$g(fromBtnId);
     if (sEl) sEl.blur();
-    const tEl = this.$g("mylist-view-title");
-    const targetEl = this.$g("markedaswatched-view-title");
     this.switchHeaderAnimation(
-      tEl,
+      this.$g(fromTitleId),
       sEl,
       () => {
-        this.navigate("markedaswatched");
+        this.navigate(destView);
       },
-      targetEl,
-      this.$g("markedaswatched-switch-title"),
+      this.$g(toTitleId),
+      this.$g(toBtnId),
+    );
+  },
+  switchMyListSub: function () {
+    this._switchListView(
+      "mylist-watched-btn",
+      "mylist-view-title",
+      "markedaswatched-view-title",
+      "markedaswatched-switch-title",
+      "markedaswatched",
     );
   },
   switchWatchedSub: function () {
-    const sEl = this.$g("markedaswatched-switch-title");
-    if (sEl) sEl.blur();
-    const tEl = this.$g("markedaswatched-view-title");
-    const targetEl = this.$g("mylist-view-title");
-    this.switchHeaderAnimation(
-      tEl,
-      sEl,
-      () => {
-        this.navigate("mylist");
-      },
-      targetEl,
-      this.$g("mylist-watched-btn"),
+    this._switchListView(
+      "markedaswatched-switch-title",
+      "markedaswatched-view-title",
+      "mylist-view-title",
+      "mylist-watched-btn",
+      "mylist",
     );
   },
   saveBrowsingHistory: function (item) {
@@ -1990,15 +1923,49 @@ Object.assign(app, {
       this.resetExplore(true);
     else if (this.currentView === "markedaswatched") this.loadMarkedAsWatch();
   },
+  toggleBlockTitleSearch: function () {
+    const btn = this.$g("btn-block-title-search");
+    const wrap = this.$g("block-title-search-wrap");
+    const inp = this.$g("block-search-input");
+    if (btn) btn.style.display = "none";
+    if (wrap) wrap.style.display = "inline-flex";
+    if (inp) setTimeout(() => inp.focus(), 40);
+  },
+  closeBlockTitleSearch: function () {
+    clearTimeout(this._blockSearchTimer);
+    const btn = this.$g("btn-block-title-search");
+    const wrap = this.$g("block-title-search-wrap");
+    const inp = this.$g("block-search-input");
+    const sec = this.$g("block-search-section");
+    if (inp) inp.value = "";
+    if (sec) sec.style.display = "none";
+    if (wrap) wrap.style.display = "none";
+    if (btn) btn.style.display = "inline-flex";
+  },
+  onBlockSearchInput: function (val) {
+    clearTimeout(this._blockSearchTimer);
+    const q = String(val || "").trim();
+    if (!q) {
+      const sec = this.$g("block-search-section");
+      if (sec) sec.style.display = "none";
+      return;
+    }
+    this._blockSearchTimer = setTimeout(() => {
+      this.triggerBlockSearch();
+    }, 450);
+  },
   toggleCatBlockMenu: function () {
     const menu = this.$g("cat-block-menu");
+    const btn = this.$g("btn-toggle-cat-block");
     if (!menu) return;
     if (menu.style.display === "none" || !menu.style.display) {
       menu.style.display = "block";
+      if (btn) btn.classList.add("active");
       this.renderAllBlockFilterTags();
       this.updateTypeInputWidth("block");
     } else {
       menu.style.display = "none";
+      if (btn) btn.classList.remove("active");
     }
   },
   getBlockMultiList: function (key) {
@@ -2032,12 +1999,22 @@ Object.assign(app, {
       }
     });
   },
+  isSameCatBlockRule: function (r1, r2) {
+    const bPairs = (this.blockRulePairs || []).map(([pl, s]) => [s, pl]);
+    return (
+      String(r1.type || "") === String(r2.type || "") &&
+      bPairs.every(
+        ([k, pl]) =>
+          this.toRuleArr(r1[pl], r1[k]).sort().join(",") ===
+          this.toRuleArr(r2[pl], r2[k]).sort().join(","),
+      )
+    );
+  },
   async addCatBlock() {
     const t = this.$g("bc-type")?.value || "",
       tName = this.$g("bc-type-input")?.value || "";
     const bKeys = this.blockRulePairs.map(([pl, s]) => [s, pl]);
     const lists = {},
-      keys = {},
       rule = { type: t, personMediaIds: [] };
     const labels = t && t !== "all" ? [tName || t] : [];
     let hasOtherCat = false;
@@ -2045,7 +2022,6 @@ Object.assign(app, {
       const list = this.getBlockMultiList(k);
       lists[k] = list;
       rule[pl] = list.map((x) => x.id);
-      keys[pl] = rule[pl].slice().sort().join(",");
       if (list.length > 0) {
         hasOtherCat = true;
         labels.push(list.map((x) => x.name).join("/"));
@@ -2065,13 +2041,8 @@ Object.assign(app, {
         rule.personMediaIds = [...new Set(rule.personMediaIds)];
       } catch (e) {}
     }
-    const exists = this.catBlocklist.some(
-      (r) =>
-        r.type === t &&
-        bKeys.every(
-          ([k, pl]) =>
-            this.toRuleArr(r[pl], r[k]).sort().join(",") === keys[pl],
-        ),
+    const exists = this.catBlocklist.some((r) =>
+      this.isSameCatBlockRule(r, rule),
     );
     if (!exists) {
       this.catBlocklist.push(rule);
@@ -2169,6 +2140,22 @@ Object.assign(app, {
       false,
     );
   },
+  dedupSavedItems: function (rawList, requirePoster = false) {
+    const seen = new Set();
+    return this.sortByAddedAt(rawList || []).filter((it) => {
+      if (!it || (requirePoster && !it.poster_path)) return false;
+      const cKey = it.ani_id
+        ? "ani_" + it.ani_id
+        : String(it.id).startsWith("ani_")
+          ? String(it.id)
+          : this.animeCache?.[it.id]?.aniId
+            ? "ani_" + this.animeCache[it.id].aniId
+            : String(it.id);
+      if (seen.has(cKey)) return false;
+      seen.add(cKey);
+      return true;
+    });
+  },
   openMyListSub: function (sub = "hub", listId = null, pushState = true) {
     this.myListSub = sub;
     this.activeCustomListId = listId;
@@ -2181,7 +2168,6 @@ Object.assign(app, {
     const renameBtn = this.$g("mylist-rename-btn");
     const bookmarkIoEl = this.$g("bookmark-io-actions");
     this.toggleRenameListInput(false);
-
     const targetList =
       (listId &&
         (this.customLists || []).find(
@@ -2193,25 +2179,10 @@ Object.assign(app, {
       targetList && targetList.items
         ? this.sortByAddedAt(Object.values(targetList.items))
         : [];
-    const bDetailRaw =
+    const bDetailSorted =
       sub === "bookmark"
-        ? this.sortByAddedAt(Object.values(this.myList || {}))
+        ? this.dedupSavedItems(Object.values(this.myList || {}))
         : [];
-    const bDetailSeen = new Set();
-    const bDetailSorted = bDetailRaw.filter((it) => {
-      if (!it) return false;
-      const cKey = it.ani_id
-        ? "ani_" + it.ani_id
-        : String(it.id).startsWith("ani_")
-          ? String(it.id)
-          : this.animeCache?.[it.id]?.aniId
-            ? "ani_" + this.animeCache[it.id].aniId
-            : String(it.id);
-      if (bDetailSeen.has(cKey)) return false;
-      bDetailSeen.add(cKey);
-      return true;
-    });
-
     let mode = "hub";
     if (sub === "bookmark") mode = "bookmark";
     else if (sub === "custom_hub" || (sub === "custom" && !listId))
@@ -2221,7 +2192,6 @@ Object.assign(app, {
       (sub === "custom" && listId)
     )
       mode = "custom_detail";
-
     const configs = {
       bookmark: {
         hub: "none",
@@ -2268,19 +2238,15 @@ Object.assign(app, {
         url: "?view=mylist",
       },
     };
-
     const cfg = configs[mode];
     this.myListSub = mode;
     if (mode === "hub") this.activeCustomListId = null;
-
     const isHub = mode === "hub";
-    document.body.classList.toggle("mylist-hub-open", isHub);
-    document.documentElement.classList.toggle("mylist-hub-open", isHub);
     const navMyListBtn =
       document.querySelector('.glass-nav .nav-btn[onclick*="mylist"]') ||
       document.querySelectorAll(".glass-nav .nav-btn")[2];
     if (navMyListBtn) navMyListBtn.classList.toggle("active", isHub);
-
+    this.updateBackBtn("mylist");
     if (hubEl) hubEl.style.display = cfg.hub;
     if (customHubEl) customHubEl.style.display = cfg.custom;
     if (catalogWrapEl) catalogWrapEl.style.display = cfg.catalog;
@@ -2290,7 +2256,6 @@ Object.assign(app, {
     if (bookmarkIoEl)
       bookmarkIoEl.style.display = mode === "bookmark" ? "inline-flex" : "none";
     if (clearBtn) clearBtn.style.display = cfg.clear ? "inline-flex" : "none";
-
     if (mode === "bookmark") {
       this.renderGridList(
         "mylist-grid",
@@ -2313,32 +2278,13 @@ Object.assign(app, {
     } else {
       this.renderMyListHub();
     }
-
-    if (pushState) {
-      this.syncHistoryUrl(
-        {
-          view: "mylist",
-          sub: this.myListSub,
-          listId: this.activeCustomListId,
-        },
-        cfg.page,
-        cfg.url,
-        true,
-        false,
-      );
-    } else {
-      this.syncHistoryUrl(
-        {
-          view: "mylist",
-          sub: this.myListSub,
-          listId: this.activeCustomListId,
-        },
-        cfg.page,
-        cfg.url,
-        false,
-        true,
-      );
-    }
+    this.syncHistoryUrl(
+      { view: "mylist", sub: this.myListSub, listId: this.activeCustomListId },
+      cfg.page,
+      cfg.url,
+      Boolean(pushState),
+      !pushState,
+    );
     this.hidePageReloadOverlay();
   },
   renderCollageHtml: function (items, layoutType = "hub") {
@@ -2500,7 +2446,7 @@ Object.assign(app, {
       }
     } else if (
       this._myListPlaceholderPool &&
-      this._myListPlaceholderPool.length >= 8
+      this._myListPlaceholderPool.length >= 12
     ) {
       pool = this._myListPlaceholderPool;
     } else {
@@ -2532,50 +2478,36 @@ Object.assign(app, {
     if (pool.length === 0) return [];
     const uniq = [...new Set(pool)];
     const idx = this.myListCollageIdx || 0;
-    const start = (idx * 8 + slotOffset * 4) % uniq.length;
+    const start = (idx * 12 + slotOffset * 6) % uniq.length;
     const out = [];
-    for (let i = 0; i < 4 && i < uniq.length; i++) {
+    for (let i = 0; i < 6 && i < uniq.length; i++) {
       out.push(uniq[(start + i) % uniq.length]);
     }
     return out;
   },
   renderMyListHub: function () {
-    const bCollage = this.$g("hub-collage-bookmark");
-    if (bCollage) {
-      const bRaw = Object.values(this.myList || {});
-      const bSeen = new Set();
-      const bDedup = this.sortByAddedAt(bRaw).filter((it) => {
-        if (!it || !it.poster_path) return false;
-        const cKey = it.ani_id
-          ? "ani_" + it.ani_id
-          : String(it.id).startsWith("ani_")
-            ? String(it.id)
-            : this.animeCache?.[it.id]?.aniId
-              ? "ani_" + this.animeCache[it.id].aniId
-              : String(it.id);
-        if (bSeen.has(cKey)) return false;
-        bSeen.add(cKey);
-        return true;
-      });
-      const bItems = bDedup.slice(0, 4);
-      const bCard = bCollage.closest(".mylist-hub-card");
-      if (bItems.length > 0) {
-        this.applyCollageLayoutClass(bCollage, "hub", bItems.length);
-        bCollage.innerHTML = this.renderCollageHtml(bItems, "hub");
-        this.hydrateCollageBanners(bCollage);
-        if (bCard) this.applyCardPosterBg(bCard, bItems[0].poster_path);
+    const renderSlot = (collageEl, items, slotOffset, isStillEmpty) => {
+      const card = collageEl.closest(".mylist-hub-card");
+      const shape = card
+        ? card.querySelector(".mylist-folder-shape") || card
+        : null;
+      if (items.length > 0) {
+        this.applyCollageLayoutClass(collageEl, "custom", items.length);
+        collageEl.innerHTML = this.renderCollageHtml(items, "custom");
+        this.hydrateCollageBanners(collageEl);
+        if (shape) this.applyCardPosterBg(shape, items[0].poster_path);
       } else {
-        this.applyCollageLayoutClass(bCollage, "hub", 0);
-        bCollage.innerHTML = "";
-        if (bCard) bCard.style.backgroundColor = "";
-        this.getMyListPlaceholderUrls(0).then((urls) => {
-          if (urls.length > 0 && Object.keys(this.myList || {}).length === 0) {
+        this.applyCollageLayoutClass(collageEl, "custom", 0);
+        collageEl.innerHTML = "";
+        if (shape) shape.style.backgroundColor = "";
+        this.getMyListPlaceholderUrls(slotOffset).then((urls) => {
+          if (urls.length > 0 && isStillEmpty()) {
             this.applyCollageLayoutClass(
-              bCollage,
-              "hub",
-              Math.min(4, urls.length),
+              collageEl,
+              "custom",
+              Math.min(6, urls.length),
             );
-            bCollage.innerHTML = urls
+            collageEl.innerHTML = urls
               .map(
                 (u) =>
                   '<div class="mylist-collage-item"><img class="mylist-collage-img" src="' +
@@ -2586,6 +2518,19 @@ Object.assign(app, {
           }
         });
       }
+    };
+    const bCollage = this.$g("hub-collage-bookmark");
+    if (bCollage) {
+      const bDedup = this.dedupSavedItems(
+        Object.values(this.myList || {}),
+        true,
+      );
+      renderSlot(
+        bCollage,
+        bDedup.slice(0, 6),
+        0,
+        () => Object.keys(this.myList || {}).length === 0,
+      );
     }
     const cCollage = this.$g("hub-collage-custom");
     if (cCollage) {
@@ -2622,37 +2567,10 @@ Object.assign(app, {
         if (!seen.has(idKey)) {
           seen.add(idKey);
           cItems.push(entry.item);
-          if (cItems.length >= 4) break;
+          if (cItems.length >= 6) break;
         }
       }
-      const cCard = cCollage.closest(".mylist-hub-card");
-      if (cItems.length > 0) {
-        this.applyCollageLayoutClass(cCollage, "hub", cItems.length);
-        cCollage.innerHTML = this.renderCollageHtml(cItems, "hub");
-        this.hydrateCollageBanners(cCollage);
-        if (cCard) this.applyCardPosterBg(cCard, cItems[0].poster_path);
-      } else {
-        this.applyCollageLayoutClass(cCollage, "hub", 0);
-        cCollage.innerHTML = "";
-        if (cCard) cCard.style.backgroundColor = "";
-        this.getMyListPlaceholderUrls(1).then((urls) => {
-          if (urls.length > 0 && cCollage.children.length === 0) {
-            this.applyCollageLayoutClass(
-              cCollage,
-              "hub",
-              Math.min(4, urls.length),
-            );
-            cCollage.innerHTML = urls
-              .map(
-                (u) =>
-                  '<div class="mylist-collage-item"><img class="mylist-collage-img" src="' +
-                  u +
-                  '" alt="" loading="lazy" onload="requestAnimationFrame(() => this.classList.add(\'loaded\'))"></div>',
-              )
-              .join("");
-          }
-        });
-      }
+      renderSlot(cCollage, cItems, 1, () => cCollage.children.length === 0);
     }
   },
   applyCardPosterBg: function (cardEl, posterPath) {
@@ -2670,35 +2588,11 @@ Object.assign(app, {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
-      try {
-        const c = document.createElement("canvas");
-        c.width = 16;
-        c.height = 16;
-        const ctx = c.getContext("2d");
-        ctx.drawImage(img, 0, 0, 16, 16);
-        const d = ctx.getImageData(0, 0, 16, 16).data;
-        let r = 0,
-          g = 0,
-          b = 0,
-          cnt = 0;
-        for (let i = 0; i < d.length; i += 4) {
-          if (d[i + 3] > 20) {
-            r += d[i];
-            g += d[i + 1];
-            b += d[i + 2];
-            cnt++;
-          }
-        }
-        if (cnt > 0) {
-          const toHex = (v) =>
-            Math.max(0, Math.min(255, Math.round((v / cnt) * 0.75)))
-              .toString(16)
-              .padStart(2, "0");
-          const hex = "#" + toHex(r) + toHex(g) + toHex(b);
-          this._posterBgCache[posterPath] = hex;
-          if (cardEl) cardEl.style.backgroundColor = hex;
-        }
-      } catch (e) {}
+      const hex = this._sampleImgAvgHex(img, 21, 0.75);
+      if (hex) {
+        this._posterBgCache[posterPath] = hex;
+        if (cardEl) cardEl.style.backgroundColor = hex;
+      }
     };
     const srcUrl = this.getImg(posterPath, "poster");
     img.src = srcUrl + (srcUrl.includes("?") ? "&" : "?") + "cors=1";
@@ -2899,33 +2793,26 @@ Object.assign(app, {
   toggleBookmark: function (item) {
     this.mutateSavedItem("toggle", "bookmark", item);
   },
-  removeFromBookmark: function (idStr) {
-    const eqIds = this.getEquivalentIds(idStr);
+  _removeSavedById: function (target, store, idStr) {
     let found = null;
-    for (const eid of eqIds) {
-      if (this.myList && this.myList[eid]) {
-        found = this.myList[eid];
-        break;
+    if (store) {
+      for (const eid of this.getEquivalentIds(idStr)) {
+        if (store[eid]) {
+          found = store[eid];
+          break;
+        }
       }
     }
-    this.mutateSavedItem("remove", "bookmark", { id: idStr, ...(found || {}) });
+    this.mutateSavedItem("remove", target, { id: idStr, ...(found || {}) });
+  },
+  removeFromBookmark: function (idStr) {
+    this._removeSavedById("bookmark", this.myList, idStr);
   },
   removeFromCustomList: function (listId, idStr) {
     const targetList = (this.customLists || []).find(
       (l) => String(l.id) === String(listId),
     );
-    const eqIds = this.getEquivalentIds(idStr);
-    let found = null;
-    if (targetList && targetList.items) {
-      for (const eid of eqIds) {
-        if (targetList.items[eid]) {
-          found = targetList.items[eid];
-          break;
-        }
-      }
-    }
-    const item = found || { id: idStr };
-    this.mutateSavedItem("remove", listId, item);
+    this._removeSavedById(listId, targetList && targetList.items, idStr);
   },
   handleBookmarkBtnClick: function (safeStrOrItem, btnEl) {
     const item =
@@ -2948,6 +2835,9 @@ Object.assign(app, {
   openAddToListPopover: function (item, btnEl) {
     const pop = this.$g("add-to-list-popover");
     if (!pop || !btnEl) return;
+    clearTimeout(this.heroTimer);
+    clearInterval(this.heroTimer);
+    this.heroTimer = null;
     document
       .querySelectorAll(".poster-card.popover-active")
       .forEach((c) => c.classList.remove("popover-active"));
@@ -2981,7 +2871,17 @@ Object.assign(app, {
     this.activePopoverShowId = null;
     this.activePopoverOpenTime = 0;
     const pop = this.$g("add-to-list-popover");
+    const wasOpen = Boolean(
+      lastShowId || (pop && pop.style.display !== "none"),
+    );
     if (pop) pop.style.display = "none";
+    if (
+      wasOpen &&
+      this.currentView === "home" &&
+      typeof this.startHeroTimer === "function"
+    ) {
+      this.startHeroTimer();
+    }
     if (lastShowId && this.currentView === "mylist") {
       if (
         this.myListSub === "bookmark" &&
@@ -3019,35 +2919,22 @@ Object.assign(app, {
       STAR_SVG(15, 15) +
       "</span>";
     const { inBookmark } = this.getSavedStatus(idStr, item);
-    const bookmarkIcon = inBookmark ? starSvg : "";
-    let rowsHtml =
-      "<div class=\"popover-row\" onclick=\"event.stopPropagation();app.togglePopoverListItem('bookmark', '" +
+    const makeRow = (target, name, icon) =>
+      '<div class="popover-row" onclick="event.stopPropagation();app.togglePopoverListItem(\'' +
+      target +
+      "', '" +
       encodedItem +
-      "', this)\">" +
-      '<span class="popover-row-name">Bookmark</span>' +
-      '<span class="popover-row-check">' +
-      bookmarkIcon +
-      "</span>" +
-      "</div>";
+      '\', this)"><span class="popover-row-name">' +
+      name +
+      '</span><span class="popover-row-check">' +
+      icon +
+      "</span></div>";
+    let rowsHtml = makeRow("bookmark", "Bookmark", inBookmark ? starSvg : "");
     (this.customLists || []).forEach((cl) => {
       const inCustom = Boolean(
         cl.items && Array.from(eqIds).some((eid) => cl.items[eid]),
       );
-      const customIcon = inCustom ? checkSvg : "";
-      const safeClName = cl.name || "";
-      rowsHtml +=
-        '<div class="popover-row" onclick="event.stopPropagation();app.togglePopoverListItem(\'' +
-        cl.id +
-        "', '" +
-        encodedItem +
-        "', this)\">" +
-        '<span class="popover-row-name">' +
-        safeClName +
-        "</span>" +
-        '<span class="popover-row-check">' +
-        customIcon +
-        "</span>" +
-        "</div>";
+      rowsHtml += makeRow(cl.id, cl.name || "", inCustom ? checkSvg : "");
     });
     pop.innerHTML =
       '<div class="popover-header" onclick="app.closeAddToListPopover()" title="Close">Add to List</div><div class="popover-list">' +
@@ -3071,21 +2958,7 @@ Object.assign(app, {
     if (chkSpan) chkSpan.innerHTML = added ? iconSvg : "";
   },
   loadMarkedAsWatch: function () {
-    const raw = this.sortByAddedAt(Object.values(this.watchedList || {}));
-    const seen = new Set();
-    const dedup = raw.filter((it) => {
-      if (!it) return false;
-      const cKey = it.ani_id
-        ? "ani_" + it.ani_id
-        : String(it.id).startsWith("ani_")
-          ? String(it.id)
-          : this.animeCache?.[it.id]?.aniId
-            ? "ani_" + this.animeCache[it.id].aniId
-            : String(it.id);
-      if (seen.has(cKey)) return false;
-      seen.add(cKey);
-      return true;
-    });
+    const dedup = this.dedupSavedItems(Object.values(this.watchedList || {}));
     const emptyWatchedHtml =
       '<div class="msg-box-sub">No titles marked as <span class="msg-box-btn-mock" style="color:#4ade80;">' +
       EYE_SVG(12, 12, false) +
@@ -3229,15 +3102,17 @@ Object.assign(app, {
       recentsEl.style.display = "none";
     }
     const grid = this.$g("search-grid");
-    if (grid)
-      grid.innerHTML =
-        '<div class="dots-loader"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>';
+    if (grid) grid.innerHTML = DOTS_HTML;
     const box = this.$g("search-suggestion");
     box.style.display = "none";
     box.innerHTML = "";
     const qTrim = (query || "").trim();
     const isImdbQuery = /^tt\d+$/i.test(qTrim);
     let results = [];
+    const aniSearchQ = `query ($s: String) { Page(page: 1, perPage: 15) { media(search: $s, type: ANIME, isAdult: false) { id idMal format status season seasonYear title { romaji english userPreferred } coverImage { extraLarge large } bannerImage startDate { year month day } averageScore description countryOfOrigin genres studios(isMain: true) { nodes { name isAnimationStudio } } trailer { id site } relations { edges { relationType node { id idMal format status episodes startDate { year month day } studios(isMain: true) { nodes { name isAnimationStudio } } title { romaji english userPreferred } } } } } } }`;
+    const aniPromise = !isImdbQuery
+      ? this.aniApi(aniSearchQ, { s: qTrim }).catch(() => null)
+      : Promise.resolve(null);
     if (isImdbQuery) {
       const findRes = await this.api(`/find/${qTrim}`, {
         external_source: "imdb_id",
@@ -3331,12 +3206,10 @@ Object.assign(app, {
         }
       }
     }
-    if (!isImdbQuery) {
+    if (currentReqId !== this.searchReqId) return;
+    const mergeAniResults = (aniRes) => {
+      let addedCount = 0;
       try {
-        const aniRes = await this.aniApi(
-          `query ($s: String) { Page(page: 1, perPage: 15) { media(search: $s, type: ANIME, isAdult: false) { id idMal format status season seasonYear title { romaji english userPreferred } coverImage { extraLarge large } bannerImage startDate { year month day } averageScore description countryOfOrigin genres studios(isMain: true) { nodes { name isAnimationStudio } } trailer { id site } relations { edges { relationType node { id idMal format status episodes startDate { year month day } studios(isMain: true) { nodes { name isAnimationStudio } } title { romaji english userPreferred } } } } } } }`,
-          { s: qTrim },
-        );
         const aniList = aniRes?.data?.Page?.media || [];
         if (aniList.length > 0) {
           const existingTitles = new Set();
@@ -3431,20 +3304,43 @@ Object.assign(app, {
               }
             }
             const aItem = this.toAniCard(m, m.format === "MOVIE");
-            if (aItem) results.push(aItem);
+            if (aItem && !this.isBlocked(aItem, aItem.media_type)) {
+              results.push(aItem);
+              addedCount++;
+            }
           });
-          results = results.filter((i) => !this.isBlocked(i, i.media_type));
         }
       } catch (e) {}
+      return addedCount;
+    };
+    if (!isImdbQuery) {
+      const aniRace = await Promise.race([
+        aniPromise.then((r) => ({ done: true, res: r })),
+        new Promise((r) =>
+          setTimeout(
+            () => r({ done: false, res: null }),
+            results.length > 0 ? 350 : 3500,
+          ),
+        ),
+      ]);
+      if (currentReqId !== this.searchReqId) return;
+      if (aniRace.done) {
+        mergeAniResults(aniRace.res);
+      } else if (results.length > 0) {
+        aniPromise
+          .then((aniRes) => {
+            if (currentReqId !== this.searchReqId) return;
+            const added = mergeAniResults(aniRes);
+            if (added > 0) {
+              this.lastSearchFullResults = [...results];
+              this.renderCurrentSearchResults(query);
+            }
+          })
+          .catch(() => {});
+      }
     }
     if (results.length === 0) {
       results = await this.fetchExternalFallbacks(qTrim, isImdbQuery, false);
-    }
-    if (
-      typeof this.enrichAnimeTmdbPosters === "function" &&
-      results.some((i) => i && String(i.id).startsWith("ani_"))
-    ) {
-      await this.enrichAnimeTmdbPosters(results);
       if (currentReqId !== this.searchReqId) return;
     }
     this.lastSearchQuery = query;
@@ -3683,7 +3579,6 @@ Object.assign(app, {
       this.updateSearchFilterBar();
       if (query.length < 2) {
         this.searchReqId = (this.searchReqId || 0) + 1;
-        this.stopLoader();
         this.lastSearchQuery = null;
         this.lastSearchFullResults = null;
         this.$g("search-grid").innerHTML = "";
@@ -3700,9 +3595,7 @@ Object.assign(app, {
         recentsEl.style.display = "none";
       }
       const grid = this.$g("search-grid");
-      if (grid)
-        grid.innerHTML =
-          '<div class="dots-loader"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>';
+      if (grid) grid.innerHTML = DOTS_HTML;
       this.searchDebounceTimer = setTimeout(
         () => this.executeSearch(query),
         800,
@@ -3996,7 +3889,7 @@ Object.assign(app, {
       sc = "explore",
       ro = false,
     ) =>
-      `<div class="comp-net-wrap" id="${pfx}${fk}-wrap"${hide ? ' style="display:none;"' : ""}><div class="filter-multi-box" onclick="app.activateMultiInput('${k}','${sc}')"><div class="filter-tags-wrap" id="${pfx}${fk}-tags"></div><input type="text" class="filter-multi-input" id="${pfx}${fk}-input" placeholder="${ph}"${ro ? " readonly" : ""} autocomplete="off"${ro ? "" : ` oninput="app.${fn}(this.value,'${sc}')"`}></div><div class="comp-net-dropdown" id="${pfx}${fk}-drop"></div></div>`;
+      `<div class="comp-net-wrap" id="${pfx}${fk}-wrap"${hide ? ' style="display:none;"' : ""}><div class="filter-multi-box" onclick="app.activateMultiInput('${k}','${sc}')"><div class="filter-tags-wrap" id="${pfx}${fk}-tags"></div><input type="text" class="filter-multi-input" id="${pfx}${fk}-input" placeholder="${ph}"${ro ? " readonly" : ""} autocomplete="off"${ro ? "" : fn ? ` oninput="app.${fn}(this.value,'${sc}')"` : ` oninput="app.searchFilterDropdown('${k}',this.value,'${sc}')"`}></div><div class="comp-net-dropdown" id="${pfx}${fk}-drop"></div></div>`;
     const build = (prefix, scope) => {
       const isExp = scope === "explore";
       const isPerson = scope === "person";
@@ -4016,47 +3909,44 @@ Object.assign(app, {
           '<span>Anime</span></button><button type="button" class="btn-lucky" id="btn-explore-random" onclick="app.toggleExploreRandom()">' +
           LUCKY_DICE_SVG(18, 18) +
           '<span>Random</span></button><div class="filter-minimized-info" id="filter-minimized-info"></div>';
-      } else if (isPerson) {
-        filterControls =
-          '<button type="button" class="btn-filter-toggle" id="btn-person-filter-toggle" onclick="app.togglePersonFilterBar()">' +
-          FILTER_BTN_SVG(18, 18) +
-          '<span>Filters</span></button><button type="button" class="btn-explore-search" id="btn-person-search" onclick="app.toggleCatalogSearch(\'person\')">' +
-          EXPLORE_SEARCH_SVG(18, 18) +
-          '<span>Search</span></button><div class="explore-entity-search-wrap" id="person-search-wrap" style="display:none;"><button type="button" id="person-search-close" class="explore-entity-search-close" onclick="app.closeCatalogSearch(\'person\')">&times;</button><input type="text" id="person-search-input" class="explore-entity-search-input" placeholder="Search titles..." autocomplete="off" oninput="app.onCatalogSearchInput(\'person\',this.value)" onkeydown="if(event.key===\'Enter\')app.triggerCatalogSearch(\'person\');else if(event.key===\'Escape\')app.closeCatalogSearch(\'person\')"></div><div class="filter-minimized-info" id="person-filter-minimized-info"></div>';
-      } else if (isSource) {
-        filterControls =
-          '<button type="button" class="btn-filter-toggle" id="btn-source-filter-toggle" onclick="app.toggleSourceFilterBar()">' +
-          FILTER_BTN_SVG(18, 18) +
-          '<span>Filters</span></button><button type="button" class="btn-explore-search" id="btn-source-search" onclick="app.toggleCatalogSearch(\'source\')">' +
-          EXPLORE_SEARCH_SVG(18, 18) +
-          '<span>Search</span></button><div class="explore-entity-search-wrap" id="source-search-wrap" style="display:none;"><button type="button" id="source-search-close" class="explore-entity-search-close" onclick="app.closeCatalogSearch(\'source\')">&times;</button><input type="text" id="source-search-input" class="explore-entity-search-input" placeholder="Search titles..." autocomplete="off" oninput="app.onCatalogSearchInput(\'source\',this.value)" onkeydown="if(event.key===\'Enter\')app.triggerCatalogSearch(\'source\');else if(event.key===\'Escape\')app.closeCatalogSearch(\'source\')"></div><div class="filter-minimized-info" id="source-filter-minimized-info"></div>';
+      } else if (isPerson || isSource) {
+        const barFn = isPerson
+          ? "togglePersonFilterBar"
+          : "toggleSourceFilterBar";
+        const sortFn = isPerson ? "setPersonYearSort" : "setSourceYearSort";
+        filterControls = `<button type="button" class="btn-filter-toggle" id="btn-${scope}-filter-toggle" onclick="app.${barFn}()">${FILTER_BTN_SVG(18, 18)}<span>Filters</span></button><button type="button" class="btn-explore-search" id="btn-${scope}-search" onclick="app.toggleCatalogSearch('${scope}')">${EXPLORE_SEARCH_SVG(18, 18)}<span>Search</span></button><div class="explore-entity-search-wrap" id="${scope}-search-wrap" style="display:none;"><button type="button" id="${scope}-search-close" class="explore-entity-search-close" onclick="app.closeCatalogSearch('${scope}')">&times;</button><input type="text" id="${scope}-search-input" class="explore-entity-search-input" placeholder="Search titles..." autocomplete="off" oninput="app.onCatalogSearchInput('${scope}',this.value)" onkeydown="if(event.key==='Enter')app.triggerCatalogSearch('${scope}');else if(event.key==='Escape')app.closeCatalogSearch('${scope}')"></div><div class="year-sort-wrap catalog-year-sort-wrap" id="${scope}-year-sort-wrap"><div class="year-sort-btn catalog-year-sort-btn" id="${scope}-year-sort-btn"><button type="button" class="year-sort-half year-sort-desc active" id="${scope}-year-sort-desc-btn" onclick="app.${sortFn}('desc')" title="Newest Year First">${SORT_DESC_SVG(10, 10)}</button><button type="button" class="year-sort-half year-sort-asc" id="${scope}-year-sort-asc-btn" onclick="app.${sortFn}('asc')" title="Oldest Year First">${SORT_ASC_SVG(10, 10)}</button></div></div><div class="filter-minimized-info" id="${scope}-filter-minimized-info"></div>`;
       }
+      const typeWrap = `<div class="comp-net-wrap" id="${prefix}type-wrap"><input type="text" class="filter-select filter-type-select" id="${prefix}type-input" placeholder="${typePh}" readonly autocomplete="off" onclick="app.toggleTypeDropdown('${scope}')"><button type="button" class="comp-net-clear-btn" id="${prefix}type-clear" onclick="event.stopPropagation();app.clearType('${scope}')">&times;</button><input type="hidden" id="${prefix}type" value="${defTypeVal}"><div class="comp-net-dropdown" id="${prefix}type-drop"></div></div>`;
+      const mtypeWrap =
+        isPerson || isSource
+          ? `<div class="comp-net-wrap" id="${prefix}mtype-wrap" style="display:none;"><input type="text" class="filter-select filter-type-select" id="${prefix}mtype-input" placeholder="Type" readonly autocomplete="off" onclick="app.toggleCatalogMediaTypeDropdown('${scope}')"><button type="button" class="comp-net-clear-btn" id="${prefix}mtype-clear" onclick="event.stopPropagation();app.clearCatalogMediaType('${scope}')">&times;</button><input type="hidden" id="${prefix}mtype" value="all"><div class="comp-net-dropdown" id="${prefix}mtype-drop"></div></div>`
+          : "";
       let filterBoxes = "";
       if (isPerson) {
-        filterBoxes = `<div class="comp-net-wrap" id="${prefix}type-wrap"><input type="text" class="filter-select filter-type-select" id="${prefix}type-input" placeholder="${typePh}" readonly autocomplete="off" onclick="app.toggleTypeDropdown('${scope}')"><button type="button" class="comp-net-clear-btn" id="${prefix}type-clear" onclick="event.stopPropagation();app.clearType('${scope}')">&times;</button><input type="hidden" id="${prefix}type" value="${defTypeVal}"><div class="comp-net-dropdown" id="${prefix}type-drop"></div></div>
-${isExp ? mBox("exp-role", "exp-role", "Department", "searchExpRole", true, prefix, scope, true) : ""}
-${mBox("genre", "genre", "Genre", "searchGenre", false, prefix, scope)}
-${mBox("year", "year", "Year", "searchYear", false, prefix, scope)}
-${mBox("country", "country", "Country", "searchCountry", false, prefix, scope)}
+        filterBoxes = `${typeWrap}
+${mtypeWrap}
+${mBox("genre", "genre", "Genre", "", false, prefix, scope)}
+${mBox("year", "year", "Year", "", false, prefix, scope)}
+${mBox("country", "country", "Country", "", false, prefix, scope)}
 <button type="button" class="filter-clear-all-btn" id="${prefix}clear-all-btn" onclick="app.clearPersonFilters()">&times;</button>`;
       } else if (isSource) {
-        filterBoxes = `<div class="comp-net-wrap" id="${prefix}type-wrap"><input type="text" class="filter-select filter-type-select" id="${prefix}type-input" placeholder="${typePh}" readonly autocomplete="off" onclick="app.toggleTypeDropdown('${scope}')"><button type="button" class="comp-net-clear-btn" id="${prefix}type-clear" onclick="event.stopPropagation();app.clearType('${scope}')">&times;</button><input type="hidden" id="${prefix}type" value="${defTypeVal}"><div class="comp-net-dropdown" id="${prefix}type-drop"></div></div>
-${isExp ? mBox("exp-role", "exp-role", "Department", "searchExpRole", true, prefix, scope, true) : ""}
-${mBox("genre", "genre", "Genre", "searchGenre", false, prefix, scope)}
-${mBox("year", "year", "Year", "searchYear", false, prefix, scope)}
-${mBox("country", "country", "Country", "searchCountry", false, prefix, scope)}
+        filterBoxes = `${typeWrap}
+${mtypeWrap}
+${mBox("genre", "genre", "Genre", "", false, prefix, scope)}
+${mBox("year", "year", "Year", "", false, prefix, scope)}
+${mBox("country", "country", "Country", "", false, prefix, scope)}
 ${mBox("person", "person", "Cast & Crew", "searchPerson", false, prefix, scope)}
 <button type="button" class="filter-clear-all-btn" id="${prefix}clear-all-btn" onclick="app.clearSourceFilters()">&times;</button>`;
       } else {
-        filterBoxes = `<div class="comp-net-wrap" id="${prefix}type-wrap"><input type="text" class="filter-select filter-type-select" id="${prefix}type-input" placeholder="${typePh}" readonly autocomplete="off" onclick="app.toggleTypeDropdown('${scope}')"><button type="button" class="comp-net-clear-btn" id="${prefix}type-clear" onclick="event.stopPropagation();app.clearType('${scope}')">&times;</button><input type="hidden" id="${prefix}type" value="${defTypeVal}"><div class="comp-net-dropdown" id="${prefix}type-drop"></div></div>
-${isExp ? mBox("exp-role", "exp-role", "Department", "searchExpRole", true, prefix, scope, true) : ""}
-${mBox("genre", "genre", "Genre", "searchGenre", false, prefix, scope)}
-${mBox("genre2", "genre2", "Genre", "searchGenre2", true, prefix, scope)}
+        filterBoxes = `${typeWrap}
+${isExp ? mBox("exp-role", "exp-role", "Department", "", true, prefix, scope, true) : ""}
+${mBox("genre", "genre", "Genre", "", false, prefix, scope)}
+${mBox("genre2", "genre2", "Genre", "", true, prefix, scope)}
 ${isExp ? mBox("aniTag", "ani-tag", "Tags", "searchAniTag", true, prefix, scope) : ""}
-${isExp ? mBox("season", "season", "Season", "searchSeason", true, prefix, scope) : ""}
-${isExp ? '<div class="filter-year-group" id="filter-year-group">' + mBox("year", "year", "Year", "searchYear", false, prefix, scope) + '<div class="year-sort-wrap" id="year-sort-wrap" style="display:none;"><div class="year-sort-btn" id="year-sort-btn"><button type="button" class="year-sort-half year-sort-desc" id="year-sort-desc-btn" onclick="app.setYearSort(\'desc\')" title="Newest Year First">' + SORT_DESC_SVG(10, 10) + '</button><button type="button" class="year-sort-half year-sort-asc" id="year-sort-asc-btn" onclick="app.setYearSort(\'asc\')" title="Oldest Year First">' + SORT_ASC_SVG(10, 10) + "</button></div></div></div>" : mBox("year", "year", "Year", "searchYear", false, prefix, scope)}
+${isExp ? mBox("season", "season", "Season", "", true, prefix, scope) : ""}
+${isExp ? '<div class="filter-year-group" id="filter-year-group">' + mBox("year", "year", "Year", "", false, prefix, scope) + '<div class="year-sort-wrap" id="year-sort-wrap" style="display:none;"><div class="year-sort-btn" id="year-sort-btn"><button type="button" class="year-sort-half year-sort-desc" id="year-sort-desc-btn" onclick="app.setYearSort(\'desc\')" title="Newest Year First">' + SORT_DESC_SVG(10, 10) + '</button><button type="button" class="year-sort-half year-sort-asc" id="year-sort-asc-btn" onclick="app.setYearSort(\'asc\')" title="Oldest Year First">' + SORT_ASC_SVG(10, 10) + "</button></div></div></div>" : mBox("year", "year", "Year", "", false, prefix, scope)}
 ${mBox("compNet", "comp-net", cnPh, "searchCompNet", false, prefix, scope)}
-${mBox("country", "country", "Country", "searchCountry", false, prefix, scope)}
+${mBox("country", "country", "Country", "", false, prefix, scope)}
 ${isExp ? '<div class="filter-person-group" id="filter-person-group">' + mBox("person", "person", "Cast & Crew", "searchPerson", false, prefix, scope) + '<div class="person-role-wrap" id="person-role-wrap" style="display:none;"><div class="person-role-btn-group" id="person-role-btn-group"><button type="button" class="person-role-btn" id="person-role-main-btn" onclick="app.setPersonRole(\'main\')">Main</button><button type="button" class="person-role-btn" id="person-role-other-btn" onclick="app.setPersonRole(\'other\')">Other</button></div></div></div>' : mBox("person", "person", "Cast & Crew", "searchPerson", false, prefix, scope)}
 ${isExp ? mBox("aniStudio", "ani-studio", "Studios", "searchAniStudio", true, prefix, scope) : ""}
 ${isExp ? '<div class="filter-ani-staff-group" id="filter-ani-staff-group" style="display:none;">' + mBox("aniStaff", "ani-staff", "Staff", "searchAniStaff", false, prefix, scope) + '<div class="person-role-wrap" id="ani-staff-role-wrap" style="display:none;"><div class="person-role-btn-group" id="ani-staff-role-btn-group"><button type="button" class="person-role-btn" id="ani-staff-role-main-btn" onclick="app.setAniStaffRole(\'main\')">Main</button><button type="button" class="person-role-btn" id="ani-staff-role-other-btn" onclick="app.setAniStaffRole(\'other\')">Other</button></div></div></div>' : ""}
@@ -4094,7 +3984,7 @@ ${isExp ? '<button type="button" class="filter-clear-all-btn" id="filter-clear-a
     sl.innerHTML = items
       .map((it) => {
         if (!it) return '<div class="sheet-divider"></div>';
-        const [opt, label, cls, svgPaths, stroke, vb, isFill] = it;
+        const [opt, label, svgPaths, vb, isFill] = it;
         const clickAct =
           opt === "github"
             ? "app.closeOptionsSheet();window.open('https://github.com/rzocey/Strim/','_blank','noopener,noreferrer')"
@@ -4103,10 +3993,8 @@ ${isExp ? '<button type="button" class="filter-clear-all-btn" id="filter-clear-a
           ? 'width="18" height="18" viewBox="' +
             (vb || "0 0 16 16") +
             '" fill="currentColor"'
-          : 'width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="' +
-            stroke +
-            '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
-        return `<div class="sheet-item" onclick="${clickAct}"><div class="sheet-item-icon"><svg ${svgAttrs}>${svgPaths}</svg></div><div class="sheet-item-label${cls}">${label}</div></div>`;
+          : 'width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+        return `<div class="sheet-item" onclick="${clickAct}"><div class="sheet-item-icon"><svg ${svgAttrs}>${svgPaths}</svg></div><div class="sheet-item-label">${label}</div></div>`;
       })
       .join("");
   },
@@ -4160,18 +4048,6 @@ ${isExp ? '<button type="button" class="filter-clear-all-btn" id="filter-clear-a
       '\', this.checked)"><span class="pref-slider"></span></label></div>';
     cb.innerHTML =
       '<div class="pref-row"><div class="pref-info"><div class="pref-title">Change Navigation Bar Location</div><div class="pref-desc">Press and hold the navigation bar to drag it to a different position.</div></div></div>' +
-      sRow(
-        "similarShowcase",
-        "Similar Titles Row",
-        "Displays recommendation inside info page.",
-        "pref-similar-showcase",
-      ) +
-      sRow(
-        "cwWideCard",
-        "Continue Watching Card",
-        "Shows resume cards instead of standard posters.",
-        "pref-cw-wide-card",
-      ) +
       sRow(
         "titleLogo",
         "Title Logo Image",
@@ -4270,11 +4146,17 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
   renderExploreHub: function () {
     const eh = this.$g("explore-hub");
     if (!eh) return;
-    eh.innerHTML = `
-<div class="explore-card explore-card-series" onclick="app.selectExploreCategory('tv')"><div class="explore-collage" id="explore-series-collage"></div><div class="explore-card-overlay"></div><div class="explore-card-glow"></div><div class="explore-card-content"><div class="explore-card-icon">${TV_CARD_SVG(26, 26)}</div><div class="explore-card-title">Shows</div></div></div>
-<div class="explore-card explore-card-movies" onclick="app.selectExploreCategory('movie')"><div class="explore-collage" id="explore-movies-collage"></div><div class="explore-card-overlay"></div><div class="explore-card-glow"></div><div class="explore-card-content"><div class="explore-card-icon">${MOVIE_CARD_SVG(26, 26)}</div><div class="explore-card-title">Movies</div></div></div>
-<div class="explore-card explore-card-companies" onclick="app.selectExploreCategory('company')"><div class="explore-collage" id="explore-companies-collage"></div><div class="explore-card-overlay"></div><div class="explore-card-glow"></div><div class="explore-card-content"><div class="explore-card-icon">${COMPANY_SVG}</div><div class="explore-card-title">Companies</div></div></div>
-<div class="explore-card explore-card-people" onclick="app.selectExploreCategory('person')"><div class="explore-collage" id="explore-people-collage"></div><div class="explore-card-overlay"></div><div class="explore-card-glow"></div><div class="explore-card-content"><div class="explore-card-icon">${PICTURE_SVG}</div><div class="explore-card-title">People</div></div></div>`;
+    eh.innerHTML = [
+      ["series", "tv", TV_CARD_SVG(26, 26), "Shows"],
+      ["movies", "movie", MOVIE_CARD_SVG(26, 26), "Movies"],
+      ["companies", "company", COMPANY_SVG, "Companies"],
+      ["people", "person", PICTURE_SVG, "People"],
+    ]
+      .map(
+        ([cls, cat, svg, lbl]) =>
+          `<div class="explore-card explore-card-${cls}" onclick="app.selectExploreCategory('${cat}')"><div class="explore-collage" id="explore-${cls}-collage"></div><div class="explore-card-overlay"></div><div class="explore-card-glow"></div><div class="explore-card-content"><div class="explore-card-icon">${svg}</div><div class="explore-card-title">${lbl}</div></div></div>`,
+      )
+      .join("");
   },
   renderWatchControls: function () {
     const wc = this.$g("w-controls-bar");
@@ -4296,7 +4178,10 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
 <button class="w-btn w-btn-icon w-collapse-btn" id="w-col-down-btn" onclick="app.toggleCollapse('down')">${EXPAND_DOWN_SVG(18)}</button>
 <button class="w-btn w-btn-icon w-collapse-btn" id="w-col-right-btn" onclick="app.toggleCollapse('right')">${EXPAND_RIGHT_SVG(18)}</button>
 <div class="w-menu-panel" id="w-ep-panel" onclick="event.stopPropagation()"><select class="w-select" id="w-season-sel" onchange="app.watchChangeSeason(this.value)"></select><select class="w-select" id="w-ep-sel" onchange="app.watchChangeEpisode(this.value)"></select></div>
-<div class="w-menu-panel" id="w-server-panel" onclick="event.stopPropagation()"><select class="w-select" id="w-player-type-sel" onchange="app.watchChangeType(this.value)" style="display:none;"></select><select class="w-select" id="w-server-num-sel" onchange="app.watchChangeServer(this.value)"></select></div>`;
+<div class="w-menu-panel" id="w-server-panel" onclick="event.stopPropagation()"><select class="w-select" id="w-player-type-sel" onchange="app.watchChangeType(this.value)" style="display:none;"></select><select class="w-select" id="w-server-num-sel" onchange="app.watchChangeServer(this.value)"></select><div class="w-auto-next-row" id="w-auto-next-row"><span class="w-auto-next-label">Auto Next</span><label class="pref-switch"><input type="checkbox" id="w-auto-next-toggle" onchange="app.toggleAutoNext(this.checked)"><span class="pref-slider"></span></label></div></div>`;
+    const autoNextChk = this.$g("w-auto-next-toggle");
+    if (autoNextChk)
+      autoNextChk.checked = this.$storeGet("sh_auto_next", true) !== false;
   },
   renderModals: function () {
     const mc = this.$g("dynamic-modals-container");
@@ -4318,7 +4203,7 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
         "about",
         "Disclaimer",
         "about-box",
-        ' <div class="about-body"><div class="about-card"><p>This site is an open-source media indexer and catalog designed to provide a personalized, customizable browsing experience. All title details, metadata, and artwork are aggregated automatically via third-party services and public APIs. This site does not use cookies. All watchlists, preferences, history, and API caches are saved locally using browser localStorage.</p></div><div class="about-card"><p>This project uses the TMDB API but is not endorsed or certified by TMDB.</p></div><div class="about-card"><p>This site is a client-side web application that does not host, store, upload, restream, or re-broadcast any video files or media content. All playback is provided entirely by independent, unaffiliated third-party services via external iframe embeds. This site acts solely as a user interface and has no control over, ownership of, or affiliation with the content, cookies, or advertisements operated by external servers.</p></div><div class="about-card"><p>This site is provided "as is" without warranties of any kind, either express or implied. No guarantees are made regarding the availability, accuracy, safety, or legality of third-party APIs or external embedded content. Use is entirely at your own risk, and users are solely responsible for their interactions with any third-party services accessed through this site.</p></div></div>',
+        ' <div class="about-body"><div class="about-card"><p>This site is an open-source media indexer and catalog designed to provide a personalized, customizable browsing experience. All title details, metadata, and artwork are aggregated automatically via third-party services and public APIs. This site does not use cookies. All watchlists, preferences, history, and API caches are saved locally using browser localStorage.</p></div><div class="about-card"><p>This project uses the TMDB API but is not endorsed or certified by TMDB. Additional metadata and artwork are sourced from AniList, MAL, OMDb, TVmaze, Fanart.tv, and Wikipedia.</p></div><div class="about-card"><p>This site is a client-side web application that does not host, store, upload, restream, or re-broadcast any video files or media content. All playback is provided entirely by independent, unaffiliated third-party services via external iframe embeds. This site acts solely as a user interface and has no control over, ownership of, or affiliation with the content, cookies, or advertisements operated by external servers.</p></div><div class="about-card"><p>This site is provided "as is" without warranties of any kind, either express or implied. No guarantees are made regarding the availability, accuracy, safety, or legality of third-party APIs or external embedded content. Use is entirely at your own risk, and users are solely responsible for their interactions with any third-party services accessed through this site.</p></div></div>',
       ],
     ];
     const h = [];
@@ -4350,10 +4235,16 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
       '<div id="media-lightbox-modal" onclick="app.closeMediaLightbox(event)"><div class="dots-loader" id="media-lightbox-loader" style="display:none;"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="media-lightbox-content" onclick="event.stopPropagation()"><img id="media-lightbox-img" class="media-lightbox-img" src="" alt="Media Preview"></div></div>',
     );
     h.push(
-      '<div id="person-ep-modal" class="custom-prompt-overlay" onclick="app.closePersonEpisodesModal(event)"><div class="person-ep-box" onclick="event.stopPropagation()"><div class="pe-header"><img id="pe-poster" class="pe-poster" alt=""><div class="pe-header-info"><div id="pe-title" class="pe-title-row clickable" onclick="app.openShowFromPersonModal()"></div><div id="pe-sub" class="pe-sub"></div></div><button type="button" class="sheet-close-btn pe-close-btn" onclick="app.closePersonEpisodesModal()">&times;</button></div><div class="pe-season-label">SEASON</div><div class="scroll-row-container pe-seasons-container"><div id="pe-seasons-row" class="scroll-row pe-seasons-row" onscroll="app.checkScrollArrow(this)"></div></div><div class="pe-list-wrap"><div id="pe-loader" class="pe-loader-overlay" style="display:none;"><div class="dots-loader"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div></div><div id="pe-ep-list" class="pe-ep-list"></div></div></div></div>',
+      '<div id="person-ep-modal" class="custom-prompt-overlay" onclick="app.closePersonEpisodesModal(event)"><div class="person-ep-box" onclick="event.stopPropagation()"><div class="pe-header"><img id="pe-poster" class="pe-poster" alt=""><div class="pe-header-info"><div id="pe-title" class="pe-title-row clickable" onclick="app.openShowFromPersonModal()"></div><div id="pe-sub" class="pe-sub"></div></div><button type="button" class="sheet-close-btn pe-close-btn" onclick="app.closePersonEpisodesModal()">&times;</button></div><div class="pe-season-label">SEASON</div><div class="scroll-row-container pe-seasons-container"><div id="pe-seasons-row" class="scroll-row pe-seasons-row" onscroll="app.checkScrollArrow(this)"></div></div><div class="pe-list-wrap"><div id="pe-loader" class="pe-loader-overlay" style="display:none;">' +
+        DOTS_HTML +
+        '</div><div id="pe-ep-list" class="pe-ep-list"></div></div></div></div>',
     );
     h.push(
-      '<div id="ep-cast-modal" class="custom-prompt-overlay" onclick="app.closeEpisodeCastModal(event)"><div class="person-ep-box ep-cast-box" onclick="event.stopPropagation()"><div class="pe-header epc-header"><div class="pe-header-info"><div id="epc-title" class="epc-title"></div></div><button type="button" class="sheet-close-btn pe-close-btn" onclick="app.closeEpisodeCastModal()">&times;</button></div><div class="pe-list-wrap"><div id="epc-loader" class="pe-loader-overlay" style="display:none;"><div class="dots-loader"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div></div><div id="epc-list" class="pe-ep-list"></div></div></div></div>',
+      '<div id="ep-cast-modal" class="custom-prompt-overlay" onclick="app.closeEpisodeCastModal(event)"><div class="person-ep-box ep-cast-box" onclick="event.stopPropagation()"><div class="pe-header epc-header"><div class="pe-header-info"><div id="epc-title" class="epc-title"></div></div><button type="button" class="sheet-close-btn pe-close-btn" onclick="app.closeEpisodeCastModal()">&times;</button></div><div id="epc-cast-toggle" role="button" class="si-cast-toggle-title epc-cast-toggle" onclick="app.toggleEpCastViewMode()" style="display:none;"><span>Cast</span><span class="si-cast-toggle-icon">' +
+        EXPAND_DOWN_SVG(16, 16) +
+        '</span></div><div class="pe-list-wrap"><div id="epc-loader" class="pe-loader-overlay" style="display:none;">' +
+        DOTS_HTML +
+        '</div><div id="epc-list" class="pe-ep-list"></div></div></div></div>',
     );
     h.push(
       '<div class="custom-prompt-overlay" id="list-io-modal" onclick="app.closeListIoModal(event)" onwheel="event.stopPropagation()"><div class="customize-box list-io-box" onclick="event.stopPropagation()"><div class="customize-header"><div class="customize-title" id="list-io-title"></div><button type="button" class="sheet-close-btn" onclick="app.closeListIoModal()">&times;</button></div><div class="customize-body" id="list-io-body"></div><div class="list-io-footer" id="list-io-footer"></div></div></div>',
@@ -4419,11 +4310,17 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
         .replace(/\s+/g, "_") || "List";
     return "SiteName_" + safe + "_" + yyyy + "-" + mm + "-" + dd + ".json";
   },
-  serializeListItems: function (items) {
+  _pl: function (n, w = "title") {
+    return n + " " + w + (n === 1 ? "" : "s");
+  },
+  serializeListItems: function (items, requireTitle = false) {
     const out = [];
+    if (!Array.isArray(items)) return out;
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      if (!it || !it.id) continue;
+      if (!it || it.id === undefined || it.id === null || it.id === "")
+        continue;
+      if (requireTitle && !it.title && !it.name) continue;
       const sum = this.toCardSummary(it);
       if (typeof it.addedAt === "number" && it.addedAt > 0)
         sum.addedAt = it.addedAt;
@@ -4498,19 +4395,7 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
     reader.readAsText(file);
   },
   sanitizeImportedItems: function (arr) {
-    const out = [];
-    if (!Array.isArray(arr)) return out;
-    for (let i = 0; i < arr.length; i++) {
-      const raw = arr[i];
-      if (!raw || raw.id === undefined || raw.id === null || raw.id === "")
-        continue;
-      if (!raw.title && !raw.name) continue;
-      const sum = this.toCardSummary(raw);
-      if (typeof raw.addedAt === "number" && raw.addedAt > 0)
-        sum.addedAt = raw.addedAt;
-      out.push(sum);
-    }
-    return out;
+    return this.serializeListItems(arr, true);
   },
   parseImportedListData: function (rawText) {
     let parsed = null;
@@ -4622,19 +4507,7 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
     }
   },
   closeListIoModal: function (e = null, fromPop = false) {
-    if (e && e.target && e.target.id !== "list-io-modal") return;
-    const modal = this.$g("list-io-modal");
-    if (!modal || !modal.classList.contains("active")) return;
-    if (
-      !fromPop &&
-      window.history.state &&
-      window.history.state.modal === "list_io"
-    ) {
-      window.history.back();
-      return;
-    }
-    modal.classList.remove("active");
-    this.syncModalOpen();
+    this._closeHistoryModal("list-io-modal", "list_io", e, fromPop);
   },
   exportBookmarkList: function () {
     const items = this.sortByAddedAt(Object.values(this.myList || {}));
@@ -4648,6 +4521,26 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
     ]);
     this.downloadJsonFile(filename, payload);
   },
+  exportBlocklist: function () {
+    const titles = this.serializeListItems(this.blocklist || []);
+    const categories = (this.catBlocklist || []).filter(
+      (c) => c && typeof c === "object",
+    );
+    if (titles.length === 0 && categories.length === 0) {
+      this.showToast("Blocklist is empty.");
+      return;
+    }
+    const filename = this.formatExportFilename("Blocklist");
+    const payload = {
+      app: "SiteName",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      type: "blocklist",
+      titles: titles,
+      categories: categories,
+    };
+    this.downloadJsonFile(filename, payload);
+  },
   openListIoNotice: function (titleText, msgText) {
     const bodyHtml =
       '<div class="list-io-conflict-note">' +
@@ -4659,6 +4552,109 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
   },
   processImportedJsonText: function (rawText, scope) {
     if (!rawText) return;
+    if (scope === "blocklist") {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch (e) {
+        this.showToast("Invalid or empty JSON file.");
+        return;
+      }
+      const fileType =
+        parsed && typeof parsed.type === "string"
+          ? parsed.type.trim().toLowerCase()
+          : "";
+      if (fileType !== "blocklist") {
+        this.openListIoNotice(
+          "Wrong File Type",
+          "This is not a valid Blocklist file.",
+        );
+        return;
+      }
+      const incomingTitles = this.sanitizeImportedItems(
+        Array.isArray(parsed.titles) ? parsed.titles : [],
+      );
+      const incomingCats = Array.isArray(parsed.categories)
+        ? parsed.categories.filter(
+            (c) =>
+              c &&
+              typeof c === "object" &&
+              (c.label ||
+                c.type ||
+                (Array.isArray(c.genres) && c.genres.length)),
+          )
+        : [];
+      if (incomingTitles.length === 0 && incomingCats.length === 0) {
+        this.showToast("No valid blocklist entries found in file.");
+        return;
+      }
+      const finishBlocklistImport = (mode) => {
+        if (mode === "replace") {
+          this.blocklist = incomingTitles.slice();
+          this.catBlocklist = incomingCats.map((c) => ({ ...c }));
+        } else {
+          const mergedTitles = (this.blocklist || []).slice();
+          incomingTitles.forEach((it) => {
+            if (
+              !mergedTitles.some(
+                (b) => String(b.id) === String(it.id) && b.type === it.type,
+              )
+            )
+              mergedTitles.push(it);
+          });
+          const mergedCats = (this.catBlocklist || []).slice();
+          incomingCats.forEach((ic) => {
+            if (!mergedCats.some((r) => this.isSameCatBlockRule(r, ic)))
+              mergedCats.push({ ...ic });
+          });
+          this.blocklist = mergedTitles;
+          this.catBlocklist = mergedCats;
+        }
+        this.$storeSet("sh_blocklist", this.blocklist);
+        this.$storeSet("sh_cat_blocklist", this.catBlocklist);
+        this.loadBlockList();
+        this.triggerGlobalRefresh();
+        this.closeListIoModal();
+        const totalImp = incomingTitles.length + incomingCats.length;
+        this.showToast(
+          "Imported " +
+            totalImp +
+            " blocklist entr" +
+            (totalImp === 1 ? "y." : "ies."),
+        );
+      };
+      const curTitles = this.blocklist || [];
+      const curCats = this.catBlocklist || [];
+      const hasTitleConflict = curTitles.some(
+        (b) =>
+          !incomingTitles.some(
+            (it) => String(it.id) === String(b.id) && it.type === b.type,
+          ),
+      );
+      const hasCatConflict = curCats.some(
+        (r) => !incomingCats.some((ic) => this.isSameCatBlockRule(r, ic)),
+      );
+      if (
+        (curTitles.length > 0 || curCats.length > 0) &&
+        (hasTitleConflict || hasCatConflict)
+      ) {
+        const msg =
+          "Your Blocklist currently has entries (" +
+          curTitles.length +
+          " titles, " +
+          curCats.length +
+          " rules) that differ from this file.";
+        this.openListConflictModal(
+          "Import Blocklist",
+          msg,
+          () => finishBlocklistImport("merge"),
+          () => finishBlocklistImport("replace"),
+        );
+      } else {
+        finishBlocklistImport("replace");
+      }
+      return;
+    }
     const parsedData = this.parseImportedListData(rawText);
     if (!parsedData) {
       this.showToast("Invalid or empty JSON list file.");
@@ -4666,18 +4662,19 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
     }
     const targetScope = scope === "custom" ? "custom" : "bookmark";
     if (parsedData.type !== targetScope) {
-      let errMsg = "";
-      if (targetScope === "bookmark") {
-        errMsg =
-          parsedData.type === "custom"
-            ? "This is a Custom List file, not a Bookmark file. Please import it on the Custom List page."
-            : "This is not a valid Bookmark file.";
-      } else {
-        errMsg =
-          parsedData.type === "bookmark"
-            ? "This is a Bookmark file, not a Custom List file. Please import it on the Bookmark page."
-            : "This is not a valid Custom List file.";
-      }
+      const curLabel = targetScope === "bookmark" ? "Bookmark" : "Custom List";
+      const otherType = targetScope === "bookmark" ? "custom" : "bookmark";
+      const otherLabel = otherType === "bookmark" ? "Bookmark" : "Custom List";
+      const errMsg =
+        parsedData.type === otherType
+          ? "This is a " +
+            otherLabel +
+            " file, not a " +
+            curLabel +
+            " file. Please import it on the " +
+            otherLabel +
+            " page."
+          : "This is not a valid " + curLabel + " file.";
       this.openListIoNotice("Wrong File Type", errMsg);
       return;
     }
@@ -4714,24 +4711,16 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
       this.syncAllCardStars();
       this.closeListIoModal();
       this.showToast(
-        "Imported " +
-          mergedItems.length +
-          " title" +
-          (mergedItems.length === 1 ? "" : "s") +
-          " to Bookmark.",
+        "Imported " + this._pl(mergedItems.length) + " to Bookmark.",
       );
     };
     if (this.hasListConflict(this.myList, mergedItems)) {
       const curCount = Object.keys(this.myList || {}).length;
       const msg =
         "Your Bookmark currently has " +
-        curCount +
-        " title" +
-        (curCount === 1 ? "" : "s") +
+        this._pl(curCount) +
         " that differ from this file (" +
-        mergedItems.length +
-        " title" +
-        (mergedItems.length === 1 ? "" : "s") +
+        this._pl(mergedItems.length) +
         ").";
       this.openListConflictModal(
         "Import Bookmark",
@@ -4789,6 +4778,54 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
       this.syncListIoSelectAll();
     }
   },
+  _openListChecklistModal: function (
+    title,
+    sub,
+    lists,
+    allChecked,
+    countText,
+    actionLabel,
+    actionFn,
+    getRowMeta,
+  ) {
+    const h = [];
+    h.push('<div class="list-io-sub">' + sub + "</div>");
+    h.push(
+      '<label class="list-io-select-all"><span class="list-io-row-left"><input type="checkbox" id="list-io-select-all-chk" class="list-io-check"' +
+        (allChecked ? " checked" : "") +
+        ' onchange="app.toggleListIoSelectAll(this)"><span>Select All</span></span><span class="list-io-count">' +
+        countText +
+        "</span></label>",
+    );
+    h.push('<div class="list-io-list">');
+    for (let i = 0; i < lists.length; i++) {
+      const l = lists[i];
+      const meta = getRowMeta(l);
+      const cntLabel = this._pl(l.items ? l.items.length : 0);
+      h.push(
+        '<div class="list-io-row" onclick="app.toggleListIoRowClick(event, this)"><div class="list-io-row-left"><input type="checkbox" class="list-io-check list-io-item-check" data-io-idx="' +
+          i +
+          '"' +
+          (meta.checked ? " checked" : "") +
+          ' onchange="app.syncListIoSelectAll()"><span class="list-io-name">' +
+          this.escListHtml(l.name) +
+          '</span></div><div class="list-io-meta">' +
+          (meta.badge || "") +
+          '<span class="list-io-count">' +
+          cntLabel +
+          "</span></div></div>",
+      );
+    }
+    h.push("</div>");
+    const footerHtml =
+      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="app.closeListIoModal()">Cancel</button>' +
+      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="' +
+      actionFn +
+      '">' +
+      actionLabel +
+      "</button>";
+    this.openListIoModal(title, h.join(""), footerHtml);
+  },
   openCustomExportModal: function () {
     const watchedItems = this.sortByAddedAt(
       Object.values(this.watchedList || {}),
@@ -4809,48 +4846,24 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
         items: this.sortByAddedAt(Object.values(cl.items || {})),
       });
     });
-    const hasAnyTitles = exportables.some((l) => l.items.length > 0);
-    if (!hasAnyTitles) {
+    if (!exportables.some((l) => l.items.length > 0)) {
       this.showToast("No titles found in Custom Lists or Watched.");
       return;
     }
     this._listIoExportables = exportables;
     const allChecked = exportables.every((l) => l.items.length > 0);
-    const h = [];
-    h.push('<div class="list-io-sub">Select lists to export as JSON.</div>');
-    h.push(
-      '<label class="list-io-select-all"><span class="list-io-row-left"><input type="checkbox" id="list-io-select-all-chk" class="list-io-check"' +
-        (allChecked ? " checked" : "") +
-        ' onchange="app.toggleListIoSelectAll(this)"><span>Select All</span></span><span class="list-io-count">' +
-        exportables.length +
-        " lists</span></label>",
+    this._openListChecklistModal(
+      "Export Lists",
+      "Select lists to export as JSON.",
+      exportables,
+      allChecked,
+      exportables.length + " lists",
+      "Export",
+      "app.confirmCustomExport()",
+      (l) => ({ checked: l.items.length > 0 }),
     );
-    h.push('<div class="list-io-list">');
-    for (let i = 0; i < exportables.length; i++) {
-      const l = exportables[i];
-      const chkAttr = l.items.length > 0 ? " checked" : "";
-      const cntLabel =
-        l.items.length + " title" + (l.items.length === 1 ? "" : "s");
-      h.push(
-        '<div class="list-io-row" onclick="app.toggleListIoRowClick(event, this)"><div class="list-io-row-left"><input type="checkbox" class="list-io-check list-io-item-check" data-io-idx="' +
-          i +
-          '"' +
-          chkAttr +
-          ' onchange="app.syncListIoSelectAll()"><span class="list-io-name">' +
-          this.escListHtml(l.name) +
-          '</span></div><div class="list-io-meta"><span class="list-io-count">' +
-          cntLabel +
-          "</span></div></div>",
-      );
-    }
-    h.push("</div>");
-    const footerHtml =
-      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="app.closeListIoModal()">Cancel</button>' +
-      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="app.confirmCustomExport()">Export</button>';
-    this.openListIoModal("Export Lists", h.join(""), footerHtml);
   },
-  confirmCustomExport: function () {
-    const pool = this._listIoExportables || [];
+  getSelectedListIoItems: function (pool) {
     const selected = [];
     document
       .querySelectorAll("#list-io-body .list-io-item-check:checked")
@@ -4858,6 +4871,10 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
         const idx = parseInt(chk.getAttribute("data-io-idx"), 10);
         if (!isNaN(idx) && pool[idx]) selected.push(pool[idx]);
       });
+    return selected;
+  },
+  confirmCustomExport: function () {
+    const selected = this.getSelectedListIoItems(this._listIoExportables || []);
     if (selected.length === 0) {
       this.showToast("Select at least one list to export.");
       return;
@@ -4893,55 +4910,25 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
   },
   openCustomImportModal: function (lists) {
     this._listIoImportables = lists;
-    const h = [];
-    h.push(
-      '<div class="list-io-sub">Select lists from this file to import.</div>',
+    const countText = this._pl(lists.length, "list");
+    this._openListChecklistModal(
+      "Import Lists",
+      "Select lists from this file to import.",
+      lists,
+      true,
+      countText,
+      "Import",
+      "app.confirmCustomImport()",
+      (l) => ({
+        checked: true,
+        badge: this.findExistingCustomMatch(l)
+          ? '<span class="list-io-badge">Exists</span>'
+          : "",
+      }),
     );
-    h.push(
-      '<label class="list-io-select-all"><span class="list-io-row-left"><input type="checkbox" id="list-io-select-all-chk" class="list-io-check" checked onchange="app.toggleListIoSelectAll(this)"><span>Select All</span></span><span class="list-io-count">' +
-        lists.length +
-        " list" +
-        (lists.length === 1 ? "" : "s") +
-        "</span></label>",
-    );
-    h.push('<div class="list-io-list">');
-    for (let i = 0; i < lists.length; i++) {
-      const l = lists[i];
-      const match = this.findExistingCustomMatch(l);
-      const badgeHtml = match
-        ? '<span class="list-io-badge">Exists</span>'
-        : "";
-      const cntLabel =
-        (l.items ? l.items.length : 0) +
-        " title" +
-        (l.items && l.items.length === 1 ? "" : "s");
-      h.push(
-        '<div class="list-io-row" onclick="app.toggleListIoRowClick(event, this)"><div class="list-io-row-left"><input type="checkbox" class="list-io-check list-io-item-check" data-io-idx="' +
-          i +
-          '" checked onchange="app.syncListIoSelectAll()"><span class="list-io-name">' +
-          this.escListHtml(l.name) +
-          '</span></div><div class="list-io-meta">' +
-          badgeHtml +
-          '<span class="list-io-count">' +
-          cntLabel +
-          "</span></div></div>",
-      );
-    }
-    h.push("</div>");
-    const footerHtml =
-      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="app.closeListIoModal()">Cancel</button>' +
-      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="app.confirmCustomImport()">Import</button>';
-    this.openListIoModal("Import Lists", h.join(""), footerHtml);
   },
   confirmCustomImport: function () {
-    const pool = this._listIoImportables || [];
-    const selected = [];
-    document
-      .querySelectorAll("#list-io-body .list-io-item-check:checked")
-      .forEach((chk) => {
-        const idx = parseInt(chk.getAttribute("data-io-idx"), 10);
-        if (!isNaN(idx) && pool[idx]) selected.push(pool[idx]);
-      });
+    const selected = this.getSelectedListIoItems(this._listIoImportables || []);
     if (selected.length === 0) {
       this.showToast("Select at least one list to import.");
       return;
@@ -5005,9 +4992,7 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
       this.closeListIoModal();
       this.showToast(
         "Imported " +
-          selected.length +
-          " list" +
-          (selected.length === 1 ? "" : "s") +
+          this._pl(selected.length, "list") +
           " (" +
           totalTitles +
           " titles).",
@@ -5045,47 +5030,22 @@ window.__androidExportResult = function (ok, msg) {
     window.app.showToast(msg);
   }
 };
-window.app = app;
 document.addEventListener("DOMContentLoaded", () => {
-  try {
-    app.renderFilterBars();
-  } catch (e) {
-    console.error(e);
-  }
-  try {
-    app.renderOptionsSheet();
-  } catch (e) {
-    console.error(e);
-  }
-  try {
-    app.renderModals();
-  } catch (e) {
-    console.error(e);
-  }
-  try {
-    app.renderCustomizeModal();
-  } catch (e) {
-    console.error(e);
-  }
-  try {
-    app.renderStorageModal();
-  } catch (e) {
-    console.error(e);
-  }
-  try {
-    app.renderExploreHub();
-  } catch (e) {
-    console.error(e);
-  }
-  try {
-    app.renderWatchControls();
-  } catch (e) {
-    console.error(e);
-  }
-  try {
-    app.renderStaticIcons();
-  } catch (e) {
-    console.error(e);
-  }
+  [
+    "renderFilterBars",
+    "renderOptionsSheet",
+    "renderModals",
+    "renderCustomizeModal",
+    "renderStorageModal",
+    "renderExploreHub",
+    "renderWatchControls",
+    "renderStaticIcons",
+  ].forEach((fn) => {
+    try {
+      app[fn]();
+    } catch (e) {
+      console.error(e);
+    }
+  });
   app.init();
 });

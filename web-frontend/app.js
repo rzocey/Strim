@@ -57,34 +57,22 @@ var app = {
   disabledServers: { embed: [], anime: [] },
   customServers: [],
   getTmdbKey() {
-    return this.customApiKeys && this.customApiKeys.tmdb
-      ? this.customApiKeys.tmdb
-      : TApi;
+    return this.customApiKeys?.tmdb || TApi;
   },
   getTmdbMediaKey() {
-    return this.customApiKeys && this.customApiKeys.tmdb
-      ? this.customApiKeys.tmdb
-      : TApi;
+    return this.customApiKeys?.tmdb || TApi;
   },
   getTmdbAnimeKey() {
-    return this.customApiKeys && this.customApiKeys.tmdb
-      ? this.customApiKeys.tmdb
-      : TApi;
+    return this.customApiKeys?.tmdb || TApi;
   },
   getFanartKey() {
-    return this.customApiKeys && this.customApiKeys.fanart
-      ? this.customApiKeys.fanart
-      : FApi;
+    return this.customApiKeys?.fanart || FApi;
   },
   getMalKey() {
-    return this.customApiKeys && this.customApiKeys.mal
-      ? this.customApiKeys.mal
-      : MApi;
+    return this.customApiKeys?.mal || MApi;
   },
   getOmdbKey() {
-    return this.customApiKeys && this.customApiKeys.omdb
-      ? this.customApiKeys.omdb
-      : OApi;
+    return this.customApiKeys?.omdb || OApi;
   },
   async fetchOmdb(queryStr) {
     const apiKey = this.getOmdbKey();
@@ -237,13 +225,6 @@ var app = {
       if (res && res.transientError) {
         return tmdbRate || null;
       }
-      if (res && res.error) {
-        if (key) {
-          this.starRatingCache[key] = tmdbRate || "";
-          this.saveMetaCache();
-        }
-        return tmdbRate || null;
-      }
     }
     if (key) {
       this.starRatingCache[key] = tmdbRate || "";
@@ -365,13 +346,18 @@ var app = {
       if (el) el.innerHTML = "";
     });
   },
-  $storeGet(key, fallback = null) {
+  _stor(s, op, k, fb = null) {
     try {
-      const s = localStorage.getItem(key);
-      return s ? JSON.parse(s) : fallback;
-    } catch (e) {
-      return fallback;
-    }
+      if (op === "rm") s.removeItem(k);
+      else {
+        const v = s.getItem(k);
+        return v ? JSON.parse(v) : fb;
+      }
+    } catch (e) {}
+    return fb;
+  },
+  $storeGet(key, fallback = null) {
+    return this._stor(localStorage, "get", key, fallback);
   },
   $storeSetRaw(key, raw) {
     try {
@@ -573,33 +559,37 @@ var app = {
     const pct = Math.round((entry.t / dur) * 100);
     return Math.max(2, Math.min(98, pct));
   },
+  getMovieResumeLabel(id, item = null) {
+    if (!id) return "Resume Movie";
+    const entry = this.getWatchProgressEntry(`progress_${id}`);
+    if (!entry || entry.t <= 10) return "Resume Movie";
+    const fmtSecs = (sec) => {
+      if (sec < 60) return "<1m";
+      const totalMins = Math.round(sec / 60);
+      const h = Math.floor(totalMins / 60);
+      const m = totalMins % 60;
+      if (h > 0 && m > 0) return `${h}h ${m}m`;
+      if (h > 0) return `${h}h`;
+      return `${m}m`;
+    };
+    return `Resume ${fmtSecs(entry.t)}`;
+  },
+  _cacheUrlToks: [
+    ["https://s4.anilist.co/file/anilistcdn/media/anime/cover/", "~ac~"],
+    ["https://s4.anilist.co/file/anilistcdn/media/anime/banner/", "~ab~"],
+    ["https://assets.fanart.tv/fanart/", "~fa~"],
+    ["https://image.tmdb.org/t/p/", "~ti~"],
+  ],
   packCacheRaw(obj) {
     if (!obj || typeof obj !== "object") return "{}";
-    return JSON.stringify(obj)
-      .replace(
-        /https:\/\/s4\.anilist\.co\/file\/anilistcdn\/media\/anime\/cover\//g,
-        "~ac~",
-      )
-      .replace(
-        /https:\/\/s4\.anilist\.co\/file\/anilistcdn\/media\/anime\/banner\//g,
-        "~ab~",
-      )
-      .replace(/https:\/\/assets\.fanart\.tv\/fanart\//g, "~fa~")
-      .replace(/https:\/\/image\.tmdb\.org\/t\/p\//g, "~ti~");
+    let s = JSON.stringify(obj);
+    for (const [u, t] of this._cacheUrlToks) s = s.split(u).join(t);
+    return s;
   },
   unpackCacheRaw(raw) {
     if (!raw || typeof raw !== "string") return {};
-    const s = raw
-      .replace(
-        /~ac~/g,
-        "https://s4.anilist.co/file/anilistcdn/media/anime/cover/",
-      )
-      .replace(
-        /~ab~/g,
-        "https://s4.anilist.co/file/anilistcdn/media/anime/banner/",
-      )
-      .replace(/~fa~/g, "https://assets.fanart.tv/fanart/")
-      .replace(/~ti~/g, "https://image.tmdb.org/t/p/");
+    let s = raw;
+    for (const [u, t] of this._cacheUrlToks) s = s.split(t).join(u);
     try {
       return JSON.parse(s);
     } catch (e) {
@@ -618,17 +608,10 @@ var app = {
     return out.join("&");
   },
   $storeRemove(key) {
-    try {
-      localStorage.removeItem(key);
-    } catch (e) {}
+    this._stor(localStorage, "rm", key);
   },
   $sessGet(key, fallback = null) {
-    try {
-      const s = sessionStorage.getItem(key);
-      return s ? JSON.parse(s) : fallback;
-    } catch (e) {
-      return fallback;
-    }
+    return this._stor(sessionStorage, "get", key, fallback);
   },
   $sessSet(key, val) {
     try {
@@ -646,9 +629,7 @@ var app = {
     }
   },
   $sessRemove(key) {
-    try {
-      sessionStorage.removeItem(key);
-    } catch (e) {}
+    this._stor(sessionStorage, "rm", key);
   },
   cacheCaps: {
     card: { session: 800, local: 600 },
@@ -678,6 +659,70 @@ var app = {
       })),
     };
   },
+  formatCastCharacter(c, isAnim, rolesOverride = null) {
+    if (!c) return "";
+    const cleanLive = (s) =>
+      String(s || "")
+        .split(/\s*\/\s*/)[0]
+        .replace(/\s*\((?:[^)]*uncredited[^)]*)\)/gi, "")
+        .trim();
+    const cleanAnim = (s) =>
+      String(s || "")
+        .replace(/\s*\((?:[^)]*voice[^)]*)\)/gi, "")
+        .replace(/\s*\((?:[^)]*uncredited[^)]*)\)/gi, "")
+        .trim();
+    const rolesArr =
+      Array.isArray(rolesOverride) && rolesOverride.length > 0
+        ? rolesOverride
+        : Array.isArray(c.roles) && c.roles.length > 0
+          ? c.roles
+          : null;
+    const sorted = rolesArr
+      ? [...rolesArr].sort(
+          (a, b) => (b.episode_count || 0) - (a.episode_count || 0),
+        )
+      : null;
+    if (!isAnim)
+      return cleanLive(
+        sorted ? sorted[0]?.character || c.character : c.character,
+      );
+    let qualRoles = [{ character: c.character }];
+    if (sorted) {
+      const maxEp = sorted[0]?.episode_count || 0;
+      const threshold = Math.max(4, Math.round(maxEp * 0.45));
+      qualRoles = sorted.filter(
+        (r, idx) => idx === 0 || (r.episode_count || 0) >= threshold,
+      );
+    }
+    const seen = new Set();
+    const parts = [];
+    for (const r of qualRoles) {
+      for (const token of String(r.character || "").split(/\s*\/\s*/)) {
+        const ch = cleanAnim(token);
+        const norm = ch.toLowerCase();
+        if (ch && !seen.has(norm)) {
+          seen.add(norm);
+          parts.push(ch);
+        }
+      }
+    }
+    return parts.join(" / ");
+  },
+  isAnimData(d) {
+    if (!d) return false;
+    return Boolean(
+      d.isAnime ||
+      d.is_anime ||
+      (d.genre_ids && d.genre_ids.includes(16)) ||
+      (d.genres &&
+        d.genres.some((g) =>
+          typeof g === "object" && g
+            ? g.id === 16 ||
+              (g.name && String(g.name).toLowerCase().includes("anim"))
+            : g === 16 || String(g).toLowerCase().includes("anim"),
+        )),
+    );
+  },
   sanitizeShowDetails(entry) {
     if (!entry || !entry.data) return entry;
     const d = entry.data;
@@ -695,18 +740,7 @@ var app = {
         }));
     }
     if (sData.credits || sData.aggregate_credits) {
-      const isAnimShow = Boolean(
-        sData.isAnime ||
-        sData.is_anime ||
-        (sData.genre_ids && sData.genre_ids.includes(16)) ||
-        (sData.genres &&
-          sData.genres.some((g) =>
-            typeof g === "object" && g
-              ? g.id === 16 ||
-                (g.name && String(g.name).toLowerCase().includes("anim"))
-              : g === 16 || String(g).toLowerCase().includes("anim"),
-          )),
-      );
+      const isAnimShow = this.isAnimData(sData);
       const rawCast =
         sData.aggregate_credits &&
         Array.isArray(sData.aggregate_credits.cast) &&
@@ -714,71 +748,15 @@ var app = {
           ? sData.aggregate_credits.cast
           : d.credits?.cast || [];
       sData.credits = {
-        cast: rawCast.slice(0, 60).map((c) => {
-          let charStr = "";
-          const cleanLiveChar = (s) =>
-            String(s || "")
-              .split(/\s*\/\s*/)[0]
-              .replace(/\s*\((?:[^)]*uncredited[^)]*)\)/gi, "")
-              .trim();
-          const cleanAnimChar = (s) =>
-            String(s || "")
-              .replace(/\s*\((?:[^)]*voice[^)]*)\)/gi, "")
-              .replace(/\s*\((?:[^)]*uncredited[^)]*)\)/gi, "")
-              .trim();
-          if (Array.isArray(c.roles) && c.roles.length > 0) {
-            const sorted = [...c.roles].sort(
-              (a, b) => (b.episode_count || 0) - (a.episode_count || 0),
-            );
-            if (!isAnimShow) {
-              charStr = cleanLiveChar(sorted[0]?.character || c.character);
-            } else {
-              const maxEp = sorted[0]?.episode_count || 0;
-              const threshold = Math.max(4, Math.round(maxEp * 0.45));
-              const qualRoles = sorted.filter(
-                (r, idx) => idx === 0 || (r.episode_count || 0) >= threshold,
-              );
-              const seen = new Set();
-              const parts = [];
-              for (const r of qualRoles) {
-                const rawTokens = String(r.character || "").split(/\s*\/\s*/);
-                for (const token of rawTokens) {
-                  const ch = cleanAnimChar(token);
-                  const norm = ch.toLowerCase();
-                  if (ch && !seen.has(norm)) {
-                    seen.add(norm);
-                    parts.push(ch);
-                  }
-                }
-              }
-              charStr = parts.join(" / ");
-            }
-          } else {
-            if (!isAnimShow) {
-              charStr = cleanLiveChar(c.character);
-            } else {
-              const rawTokens = String(c.character || "").split(/\s*\/\s*/);
-              const seen = new Set();
-              const parts = [];
-              for (const token of rawTokens) {
-                const ch = cleanAnimChar(token);
-                const norm = ch.toLowerCase();
-                if (ch && !seen.has(norm)) {
-                  seen.add(norm);
-                  parts.push(ch);
-                }
-              }
-              charStr = parts.join(" / ");
-            }
-          }
-          return {
+        cast: rawCast
+          .slice(0, 60)
+          .map((c) => ({
             id: c.id,
             name: c.name,
-            character: charStr,
+            character: this.formatCastCharacter(c, isAnimShow),
             roles: Array.isArray(c.roles) ? c.roles.slice(0, 5) : undefined,
             profile_path: c.profile_path,
-          };
-        }),
+          })),
         crew: (d.credits?.crew || [])
           .filter(
             (c) =>
@@ -811,11 +789,17 @@ var app = {
       };
     }
     if (sData.release_dates && sData.release_dates.results) {
-      const usR =
-        sData.release_dates.results.find(
-          (x) => x.iso_639_1 === "US" || x.iso_3166_1 === "US",
-        ) || sData.release_dates.results[0];
-      sData.release_dates = { results: usR ? [usR] : [] };
+      const keepR = sData.release_dates.results.filter(
+        (x) =>
+          x &&
+          (x.iso_639_1 === "US" ||
+            x.iso_3166_1 === "US" ||
+            (x.release_dates || []).some((r) => r && [4, 5].includes(r.type))),
+      );
+      const fallbackR = sData.release_dates.results[0]
+        ? [sData.release_dates.results[0]]
+        : [];
+      sData.release_dates = { results: keepR.length > 0 ? keepR : fallbackR };
     }
     if (sData.content_ratings && sData.content_ratings.results) {
       const usCr =
@@ -913,10 +897,6 @@ var app = {
     }
     const rawTvType = this.getRawTvType(item);
     return this.formatSeriesType(rawTvType, context);
-  },
-  startLoader() {},
-  stopLoader() {
-    this.hidePageReloadOverlay();
   },
   sortByAddedAt(rawItems) {
     const arr = (rawItems || []).slice();
@@ -1079,29 +1059,10 @@ var app = {
         this.getShowDetailsCache(showCacheKey) || this.getShowDetailsCache(id);
       const showData = cachedShow?.data || cachedShow;
       if (showData && showData.id) {
-        if (t === "tv" && this.isAnimeItem(showData)) {
-          const cS1 =
-            this.animeCache &&
-            (this.animeCache[`${showData.id}_s1`] ||
-              this.animeCache[String(showData.id)]);
-          if (!cS1 || !cS1._chainComplete) {
-            this.fetchAnimeInfo(showData, 1, false).catch(() => {});
-          }
-        }
         return;
       }
       if (typeof id === "string" && id.startsWith("ani_")) {
-        const aniNum = parseInt(id.replace("ani_", ""), 10);
-        const pre = this.animeCache?.[id] || this.animeCache?.[`ani_${aniNum}`];
-        const cardItem =
-          (this.cardItemCache && this.cardItemCache[String(id)]) || null;
-        const fmt = pre?.animeFormat || cardItem?.type;
-        if (
-          ["TV", "TV_SHORT", "MOVIE", "Scripted", "movie", "ONA"].includes(fmt)
-        )
-          return;
-        if (pre && (pre.episodes || pre.episodes === 0)) return;
-        this.aniApi(this.ANI_MEDIA_QUERY, { id: aniNum });
+        return;
       } else if (
         typeof id === "number" ||
         (!String(id).startsWith("tt") && !isNaN(Number(id)))
@@ -1128,15 +1089,6 @@ var app = {
               if (`${t}_${id}` !== canonKey)
                 this.showDetailsCache[`${t}_${id}`] = { _ref: canonKey };
               this.persistCache("show");
-              if (t === "tv" && this.isAnimeItem(res)) {
-                const cS1 =
-                  this.animeCache &&
-                  (this.animeCache[`${res.id}_s1`] ||
-                    this.animeCache[String(res.id)]);
-                if (!cS1 || !cS1._chainComplete) {
-                  this.fetchAnimeInfo(res, 1, false).catch(() => {});
-                }
-              }
             }
           })
           .catch(() => {});
@@ -1183,38 +1135,46 @@ var app = {
       const val = this.logoCache[cacheKey];
       return Promise.resolve(val === "NONE" ? null : val);
     }
-    return this._runInFlight("logoInFlight", cacheKey, () => {
+    return this._runInFlight("logoInFlight", cacheKey, async () => {
       const isMovie = type === "movie";
       const targetId = isMovie ? id : tvdbId;
       if (!targetId) {
         this.logoCache[cacheKey] = "NONE";
-        return Promise.resolve(null);
+        return null;
       }
-      return fetch(
-        `https://webservice.fanart.tv/v3/${isMovie ? "movies" : "tv"}/${targetId}?api_key=${this.getFanartKey()}`,
-      )
-        .then((r) => r.json())
-        .then((f) => {
-          const url = isMovie
-            ? (f.movielogo && f.movielogo[0]?.url) ||
-              (f.hdmovielogo && f.hdmovielogo[0]?.url) ||
-              null
-            : (f.clearlogo && f.clearlogo[0]?.url) ||
-              (f.hdtvlogo && f.hdtvlogo[0]?.url) ||
-              null;
-          if (url) {
-            const img = new Image();
-            img.src = url;
-          }
-          this.logoCache[cacheKey] = url || "NONE";
-          this.saveMetaCache();
-          return url;
-        })
-        .catch(() => {
-          this.logoCache[cacheKey] = "NONE";
-          this.saveMetaCache();
-          return null;
-        });
+      const fetchTimed = async (u) => {
+        const ctrl =
+          typeof AbortController !== "undefined" ? new AbortController() : null;
+        const tId = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
+        try {
+          return await fetch(u, ctrl ? { signal: ctrl.signal } : undefined);
+        } finally {
+          if (tId) clearTimeout(tId);
+        }
+      };
+      const fUrl = `https://webservice.fanart.tv/v3/${isMovie ? "movies" : "tv"}/${targetId}?api_key=${this.getFanartKey()}`;
+      try {
+        const r = await fetchTimed(fUrl);
+        const f = await r.json();
+        const url = isMovie
+          ? (f.movielogo && f.movielogo[0]?.url) ||
+            (f.hdmovielogo && f.hdmovielogo[0]?.url) ||
+            null
+          : (f.clearlogo && f.clearlogo[0]?.url) ||
+            (f.hdtvlogo && f.hdtvlogo[0]?.url) ||
+            null;
+        if (url) {
+          const img = new Image();
+          img.src = url;
+        }
+        this.logoCache[cacheKey] = url || "NONE";
+        this.saveMetaCache();
+        return url;
+      } catch (e) {
+        this.logoCache[cacheKey] = "NONE";
+        this.saveMetaCache();
+        return null;
+      }
     });
   },
   handlePosterError(imgEl) {
@@ -1243,7 +1203,9 @@ var app = {
         if (
           e.target &&
           e.target.tagName === "IMG" &&
-          !e.target.closest("#view-home .scroll-row:not(#row-continue)")
+          !e.target.closest(
+            "#view-home:not(.loaded) .scroll-row:not(#row-continue)",
+          )
         ) {
           e.target.style.opacity = "";
           e.target.classList.add("loaded");
@@ -1258,7 +1220,9 @@ var app = {
           if (e.target.classList.contains("poster-img")) {
             this.handlePosterError(e.target);
           } else if (
-            !e.target.closest("#view-home .scroll-row:not(#row-continue)")
+            !e.target.closest(
+              "#view-home:not(.loaded) .scroll-row:not(#row-continue)",
+            )
           ) {
             e.target.classList.add("loaded");
           }
@@ -1270,44 +1234,33 @@ var app = {
       if (
         img.complete &&
         img.naturalWidth > 0 &&
-        !img.closest("#view-home .scroll-row:not(#row-continue)")
+        !img.closest("#view-home:not(.loaded) .scroll-row:not(#row-continue)")
       )
         img.classList.add("loaded");
     });
   },
   setupScrollRowArrows() {
-    const lSvg = SCROLL_ARROW_LEFT_SVG;
-    const rSvg = SCROLL_ARROW_RIGHT_SVG;
     document.querySelectorAll(".row-nav-arrows").forEach((el) => el.remove());
     document.querySelectorAll(".scroll-row").forEach((row) => {
       const container = row.closest(".scroll-row-container");
       if (!container) return;
-      let lb = container.querySelector(":scope > .scroll-arrow.left");
-      let rb = container.querySelector(":scope > .scroll-arrow.right");
-      if (!lb) {
-        lb = document.createElement("button");
-        lb.type = "button";
-        lb.className = "scroll-arrow left";
-        lb.setAttribute("aria-label", "Previous");
-        lb.innerHTML = lSvg;
-        container.appendChild(lb);
-      }
-      lb.onclick = (e) => {
-        e.stopPropagation();
-        app.scrollRow(lb, -400);
+      const ensureBtn = (cls, label, svg, delta) => {
+        let btn = container.querySelector(":scope > .scroll-arrow." + cls);
+        if (!btn) {
+          btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "scroll-arrow " + cls;
+          btn.setAttribute("aria-label", label);
+          btn.innerHTML = svg;
+          container.appendChild(btn);
+        }
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          app.scrollRow(btn, delta);
+        };
       };
-      if (!rb) {
-        rb = document.createElement("button");
-        rb.type = "button";
-        rb.className = "scroll-arrow right";
-        rb.setAttribute("aria-label", "Next");
-        rb.innerHTML = rSvg;
-        container.appendChild(rb);
-      }
-      rb.onclick = (e) => {
-        e.stopPropagation();
-        app.scrollRow(rb, 400);
-      };
+      ensureBtn("left", "Previous", SCROLL_ARROW_LEFT_SVG, -400);
+      ensureBtn("right", "Next", SCROLL_ARROW_RIGHT_SVG, 400);
       if (!container._hasScrollArrowMoveListener) {
         container._hasScrollArrowMoveListener = true;
         container.addEventListener(
@@ -1455,16 +1408,15 @@ var app = {
     const raw = String(typeStr || "")
       .trim()
       .toLowerCase();
-    if (context === "showinfo") {
-      if (raw === "documentary") return "Documentary";
-      if (raw === "tv_movie") return "TV Movie";
-      if (raw === "short") return "Short Movie";
-      return "Movie";
-    }
-    if (raw === "documentary") return "DOC";
-    if (raw === "tv_movie") return "TV MOVIE";
-    if (raw === "short") return "SHORT";
-    return "MOVIE";
+    const isSi = context === "showinfo";
+    const MAP = isSi
+      ? {
+          documentary: "Documentary",
+          tv_movie: "TV Movie",
+          short: "Short Movie",
+        }
+      : { documentary: "DOC", tv_movie: "TV MOVIE", short: "SHORT" };
+    return MAP[raw] || (isSi ? "Movie" : "MOVIE");
   },
   initMetaCache() {
     const parsed = this.$storeGet("meta_details_cache");
@@ -1527,6 +1479,8 @@ var app = {
     this.processMetaQueue();
   },
   processMetaQueue: function () {
+    const vh = this.$g("view-home");
+    if (this._homeLoading && vh && !vh.classList.contains("loaded")) return;
     if (!this.metaActive) this.metaActive = 0;
     while (this.metaActive < 2 && this.metaQueue && this.metaQueue.length > 0) {
       const task = this.metaQueue.shift();
@@ -1605,10 +1559,7 @@ var app = {
   },
   showDropLoader(drop) {
     if (!drop) return;
-    this.setDropHtml(
-      drop,
-      '<div class="dots-loader"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>',
-    );
+    this.setDropHtml(drop, DOTS_HTML);
   },
   checkEmptySearch(q, drop) {
     if (!q) {
@@ -1814,17 +1765,20 @@ var app = {
     this.networkSearchCache[qLower] = matchedNets;
     return matchedNets;
   },
+  getScopePrefix(scope, dash = true) {
+    const p =
+      scope === "block"
+        ? "bc"
+        : scope === "person"
+          ? "pf"
+          : scope === "source"
+            ? "sf"
+            : "filter";
+    return dash ? `${p}-` : p;
+  },
   searchCompNet(query, target) {
     clearTimeout(this.compNetTimer);
-    const prefix =
-      target === "block"
-        ? "bc-"
-        : target === "person"
-          ? "pf-"
-          : target === "source"
-            ? "sf-"
-            : "filter-";
-    const drop = this.$g(`${prefix}comp-net-drop`);
+    const drop = this.$g(`${this.getScopePrefix(target)}comp-net-drop`);
     const q = query.trim();
     if (this.checkEmptySearch(q, drop)) return;
     this.showDropLoader(drop);
@@ -1999,15 +1953,7 @@ var app = {
     }, delay);
   },
   searchPerson: function (query, target) {
-    const prefix =
-      target === "block"
-        ? "bc-"
-        : target === "person"
-          ? "pf-"
-          : target === "source"
-            ? "sf-"
-            : "filter-";
-    const drop = this.$g(`${prefix}person-drop`);
+    const drop = this.$g(`${this.getScopePrefix(target)}person-drop`);
     this.runDebouncedSearch("personTimer", drop, query, async (q) => {
       const res = await this.api("/search/person", { query: q });
       return (res?.results || [])
@@ -2032,17 +1978,6 @@ var app = {
       if (d > new Date()) return false;
     }
     return true;
-  },
-  checkTooltip: function () {
-    if (this.$storeGet("hidePlayerTooltip") !== true) {
-      const pt = this.$g("player-tooltip");
-      if (pt) pt.classList.add("active");
-    }
-  },
-  closeTooltip: function (dontShow) {
-    const pt = this.$g("player-tooltip");
-    if (pt) pt.classList.remove("active");
-    if (dontShow) this.$storeSet("hidePlayerTooltip", true);
   },
   setupFsTimer: function () {
     const c = this.$g("global-player-container");
@@ -2083,158 +2018,49 @@ var app = {
       }
     });
   },
-  setupCardPeekTouch: function () {
-    let peekTimer = null;
-    let activeCard = null;
-    let startX = 0;
-    let startY = 0;
-    let didPeek = false;
-    const peekedCards = new Set();
-    const clearActive = (card) => {
-      if (card) card.classList.remove("is-peeking");
+  _bindTouchHoldGesture: function ({
+    selector,
+    activeClass,
+    threshold,
+    vibrateStartMs,
+    vibrateMoveMs,
+    shouldIgnoreStart,
+    isValidTarget,
+    onStartHold,
+    blurOnEnd,
+  }) {
+    let holdTimer = null,
+      activeEl = null,
+      startX = 0,
+      startY = 0,
+      didHold = false;
+    const heldEls = new Set();
+    const clearEl = (el) => {
+      if (el) el.classList.remove(activeClass);
     };
     document.addEventListener(
       "touchstart",
       (e) => {
-        if (
-          e.target.closest(".bookmark-btn") ||
-          e.target.closest(".remove-btn") ||
-          e.target.closest(".watched-badge")
-        )
-          return;
-        const card = e.target.closest(".poster-card");
-        clearTimeout(peekTimer);
-        if (activeCard && activeCard !== card) clearActive(activeCard);
-        if (!card) {
-          activeCard = null;
-          didPeek = false;
-          return;
-        }
-        activeCard = card;
-        didPeek = false;
-        startX = e.touches[0].clientX;
-        startY = e.touches[0].clientY;
-        peekTimer = setTimeout(() => {
-          if (activeCard) {
-            activeCard.classList.add("is-peeking");
-            didPeek = true;
-            peekedCards.add(activeCard);
-            if (navigator.vibrate) navigator.vibrate(30);
-            const pId = activeCard.getAttribute("data-show-id");
-            const pType = activeCard.getAttribute("data-show-type");
-            if (pId) this.prefetchShowinfo(pId, pType);
-          }
-        }, 140);
-      },
-      { passive: true },
-    );
-    document.addEventListener(
-      "touchmove",
-      (e) => {
-        if (!activeCard && !didPeek) return;
-        const touch = e.touches[0];
-        if (!touch) return;
-        if (!didPeek) {
-          const dx = Math.abs(touch.clientX - startX);
-          const dy = Math.abs(touch.clientY - startY);
-          if (dx > 16 || dy > 16) {
-            clearTimeout(peekTimer);
-            if (activeCard) clearActive(activeCard);
-            activeCard = null;
-          }
-        } else {
-          const target = document.elementFromPoint(
-            touch.clientX,
-            touch.clientY,
-          );
-          const newCard = target ? target.closest(".poster-card") : null;
-          if (newCard !== activeCard) {
-            if (activeCard) clearActive(activeCard);
-            activeCard = newCard;
-            if (activeCard) {
-              activeCard.classList.add("is-peeking");
-              peekedCards.add(activeCard);
-              if (navigator.vibrate) navigator.vibrate(20);
-            }
-          }
-        }
-      },
-      { passive: true },
-    );
-    const finishTouch = () => {
-      clearTimeout(peekTimer);
-      const cardToReset = activeCard;
-      const hadPeeked = didPeek;
-      activeCard = null;
-      didPeek = false;
-      if (cardToReset) clearActive(cardToReset);
-      if (hadPeeked && peekedCards.size > 0) {
-        peekedCards.forEach((c) => {
-          c._suppressClick = true;
-          setTimeout(() => {
-            c._suppressClick = false;
-          }, 300);
-        });
-        peekedCards.clear();
-      }
-    };
-    document.addEventListener("touchend", finishTouch, { passive: true });
-    document.addEventListener("touchcancel", finishTouch, { passive: true });
-    document.addEventListener(
-      "click",
-      (e) => {
-        const card = e.target.closest(".poster-card");
-        if (card && card._suppressClick) {
-          e.preventDefault();
-          e.stopPropagation();
-          card._suppressClick = false;
-        }
-      },
-      true,
-    );
-  },
-  setupUniversalTouchHover: function () {
-    let hoverTimer = null;
-    let activeTarget = null;
-    let startX = 0;
-    let startY = 0;
-    let didHold = false;
-    const heldElements = new Set();
-    const clearHover = (el) => {
-      if (el) el.classList.remove("is-touch-hover");
-    };
-    const selector =
-      'button, a, [role="button"], .scroll-arrow, .explore-card, .mylist-hub-card, .custom-list-card, .view-all, .btn-icon, .btn-primary, .ep-card, .ep-page-btn, .custom-list-del-btn, .rating-hint-btn, #si-more-similar-btn, .nav-btn, .tab-btn, .si-action-btn, .si-media-arrow, .sheet-item, .search-recent-item, .recent-del-btn, .hero-dot, .btn-filter-toggle, .btn-anime, .btn-lucky, #filter-type-clear, .btn-new-list, .btn-rename-list, .btn-new-list-action, .popover-header, .popover-row, .storage-action-btn, .list-io-row, .list-io-select-all, .bookmark-btn, .remove-btn, .si-cast-card, .si-cast-toggle-title, .section-nav-title, .si-season-card, .si-media-card, .catalog-type-filter-btn, [data-touch-hover], .clickable';
-    document.addEventListener(
-      "touchstart",
-      (e) => {
-        if (
-          e.target.closest(".poster-card") &&
-          !e.target.closest(".bookmark-btn, .remove-btn")
-        )
-          return;
-        const target = e.target.closest(selector);
-        clearTimeout(hoverTimer);
-        if (activeTarget && activeTarget !== target) clearHover(activeTarget);
-        if (
-          !target ||
-          target.disabled ||
-          target.classList.contains("disabled")
-        ) {
-          activeTarget = null;
+        if (shouldIgnoreStart && shouldIgnoreStart(e)) return;
+        const el = e.target.closest(selector);
+        clearTimeout(holdTimer);
+        if (activeEl && activeEl !== el) clearEl(activeEl);
+        if (!el || (isValidTarget && !isValidTarget(el))) {
+          activeEl = null;
           didHold = false;
           return;
         }
-        activeTarget = target;
+        activeEl = el;
         didHold = false;
         startX = e.touches[0].clientX;
         startY = e.touches[0].clientY;
-        hoverTimer = setTimeout(() => {
-          if (activeTarget) {
-            activeTarget.classList.add("is-touch-hover");
+        holdTimer = setTimeout(() => {
+          if (activeEl) {
+            activeEl.classList.add(activeClass);
             didHold = true;
-            heldElements.add(activeTarget);
-            if (navigator.vibrate) navigator.vibrate(20);
+            heldEls.add(activeEl);
+            if (navigator.vibrate) navigator.vibrate(vibrateStartMs);
+            if (onStartHold) onStartHold(activeEl);
           }
         }, 140);
       },
@@ -2243,36 +2069,31 @@ var app = {
     document.addEventListener(
       "touchmove",
       (e) => {
-        if (!activeTarget && !didHold) return;
+        if (!activeEl && !didHold) return;
         const touch = e.touches[0];
         if (!touch) return;
         if (!didHold) {
-          const dx = Math.abs(touch.clientX - startX);
-          const dy = Math.abs(touch.clientY - startY);
-          if (dx > 14 || dy > 14) {
-            clearTimeout(hoverTimer);
-            if (activeTarget) clearHover(activeTarget);
-            activeTarget = null;
+          if (
+            Math.abs(touch.clientX - startX) > threshold ||
+            Math.abs(touch.clientY - startY) > threshold
+          ) {
+            clearTimeout(holdTimer);
+            if (activeEl) clearEl(activeEl);
+            activeEl = null;
           }
         } else {
           const target = document.elementFromPoint(
             touch.clientX,
             touch.clientY,
           );
-          const newTarget = target ? target.closest(selector) : null;
-          if (newTarget !== activeTarget) {
-            if (activeTarget) clearHover(activeTarget);
-            activeTarget = newTarget;
-            if (
-              activeTarget &&
-              !activeTarget.disabled &&
-              !activeTarget.classList.contains("disabled") &&
-              (!activeTarget.closest(".poster-card") ||
-                activeTarget.closest(".bookmark-btn, .remove-btn"))
-            ) {
-              activeTarget.classList.add("is-touch-hover");
-              heldElements.add(activeTarget);
-              if (navigator.vibrate) navigator.vibrate(20);
+          const newEl = target ? target.closest(selector) : null;
+          if (newEl !== activeEl) {
+            if (activeEl) clearEl(activeEl);
+            activeEl = newEl;
+            if (activeEl && (!isValidTarget || isValidTarget(activeEl))) {
+              activeEl.classList.add(activeClass);
+              heldEls.add(activeEl);
+              if (navigator.vibrate) navigator.vibrate(vibrateMoveMs);
             }
           }
         }
@@ -2280,22 +2101,23 @@ var app = {
       { passive: true },
     );
     const finishTouch = () => {
-      clearTimeout(hoverTimer);
-      const elToReset = activeTarget;
+      clearTimeout(holdTimer);
+      const toReset = activeEl;
       const wasHeld = didHold;
-      activeTarget = null;
+      activeEl = null;
       didHold = false;
-      if (elToReset) clearHover(elToReset);
-      if (wasHeld && heldElements.size > 0) {
-        heldElements.forEach((el) => {
+      if (toReset) clearEl(toReset);
+      if (wasHeld && heldEls.size > 0) {
+        heldEls.forEach((el) => {
           el._suppressClick = true;
           setTimeout(() => {
             el._suppressClick = false;
           }, 300);
         });
-        heldElements.clear();
+        heldEls.clear();
       }
       if (
+        blurOnEnd &&
         document.activeElement &&
         typeof document.activeElement.blur === "function"
       ) {
@@ -2317,37 +2139,50 @@ var app = {
       true,
     );
   },
-  startLoader: function () {
-    const l = this.$g("top-loader");
-    if (!l) return;
-    if (this.loaderTimer) clearTimeout(this.loaderTimer);
-    l.style.transition = "none";
-    l.style.width = "0";
-    l.style.opacity = "1";
-    setTimeout(() => {
-      if (l) {
-        l.style.transition = "width 0.4s ease, opacity 0.3s ease";
-        l.style.width = "40%";
-      }
-    }, 50);
+  setupCardPeekTouch: function () {
+    this._bindTouchHoldGesture({
+      selector: ".poster-card",
+      activeClass: "is-peeking",
+      threshold: 16,
+      vibrateStartMs: 30,
+      vibrateMoveMs: 20,
+      shouldIgnoreStart: (e) =>
+        Boolean(
+          e.target.closest(".bookmark-btn") ||
+          e.target.closest(".remove-btn") ||
+          e.target.closest(".watched-badge"),
+        ),
+      onStartHold: (el) => {
+        const pId = el.getAttribute("data-show-id");
+        const pType = el.getAttribute("data-show-type");
+        if (pId) this.prefetchShowinfo(pId, pType);
+      },
+    });
   },
-  stopLoader: function () {
-    this.hidePageReloadOverlay();
-    const l = this.$g("top-loader");
-    if (!l) return;
-    l.style.width = "100%";
-    if (this.loaderTimer) clearTimeout(this.loaderTimer);
-    this.loaderTimer = setTimeout(() => {
-      if (l) {
-        l.style.opacity = "0";
-        setTimeout(() => {
-          if (l) {
-            l.style.transition = "none";
-            l.style.width = "0";
-          }
-        }, 300);
-      }
-    }, 400);
+  setupUniversalTouchHover: function () {
+    const selector =
+      'button, a, [role="button"], .scroll-arrow, .explore-card, .mylist-hub-card, .custom-list-card, .view-all, .btn-icon, .btn-primary, .ep-card, .ep-page-btn, .custom-list-del-btn, .rating-hint-btn, #si-more-similar-btn, .nav-btn, .tab-btn, .si-action-btn, .si-media-arrow, .sheet-item, .search-recent-item, .recent-del-btn, .hero-dot, .btn-filter-toggle, .btn-anime, .btn-lucky, #filter-type-clear, .btn-new-list, .btn-rename-list, .btn-new-list-action, .popover-header, .popover-row, .storage-action-btn, .list-io-row, .list-io-select-all, .bookmark-btn, .remove-btn, .si-cast-card, .si-cast-toggle-title, .section-nav-title, .si-season-card, .si-media-card, .catalog-type-filter-btn, [data-touch-hover], .clickable';
+    this._bindTouchHoldGesture({
+      selector,
+      activeClass: "is-touch-hover",
+      threshold: 14,
+      vibrateStartMs: 20,
+      vibrateMoveMs: 20,
+      shouldIgnoreStart: (e) =>
+        Boolean(
+          e.target.closest(".poster-card") &&
+          !e.target.closest(".bookmark-btn, .remove-btn"),
+        ),
+      isValidTarget: (el) =>
+        Boolean(
+          el &&
+          !el.disabled &&
+          !el.classList.contains("disabled") &&
+          (!el.closest(".poster-card") ||
+            el.closest(".bookmark-btn, .remove-btn")),
+        ),
+      blurOnEnd: true,
+    });
   },
   resetPlayerIframe: function () {
     const c = document.querySelector(".iframe-container");
@@ -2372,55 +2207,33 @@ var app = {
           clearTimeout(upBtnTimer);
           upBtn.classList.remove("visible");
         }
-        if (
-          this.currentView === "movies" ||
-          this.currentView === "shows" ||
-          this.currentView === "series" ||
-          this.currentView === "people" ||
-          this.currentView === "companies"
-        ) {
+        const nearBottom =
+          window.innerHeight + window.scrollY >=
+          document.body.offsetHeight - 800;
+        if (nearBottom) {
           if (
-            window.innerHeight + window.scrollY >=
-            document.body.offsetHeight - 800
+            (this.currentView === "movies" ||
+              this.currentView === "shows" ||
+              this.currentView === "series" ||
+              this.currentView === "people" ||
+              this.currentView === "companies") &&
+            !this.exploreLoading &&
+            this.exploreHasMore !== false &&
+            this.explorePage < 500
           ) {
-            if (
-              !this.exploreLoading &&
-              this.exploreHasMore !== false &&
-              this.explorePage < 500
-            ) {
-              this.explorePage++;
-              this.loadExplore();
-            }
+            this.explorePage++;
+            this.loadExplore();
           }
-        }
-        if (this.currentView === "search" && this.similarSearch) {
           if (
-            window.innerHeight + window.scrollY >=
-            document.body.offsetHeight - 800
+            this.currentView === "search" &&
+            this.similarSearch &&
+            !this.similarSearchLoading &&
+            this.similarSearch.page < this.similarSearch.totalPages
           ) {
-            if (
-              !this.similarSearchLoading &&
-              this.similarSearch.page < this.similarSearch.totalPages
-            ) {
-              this.loadNextSimilarPage();
-            }
+            this.loadNextSimilarPage();
           }
-        }
-        if (this.currentView === "person") {
-          if (
-            window.innerHeight + window.scrollY >=
-            document.body.offsetHeight - 800
-          ) {
-            this.loadMorePersonFilmography();
-          }
-        }
-        if (this.currentView === "source") {
-          if (
-            window.innerHeight + window.scrollY >=
-            document.body.offsetHeight - 800
-          ) {
-            this.loadMoreSourceCatalog();
-          }
+          if (this.currentView === "person") this.loadMorePersonFilmography();
+          if (this.currentView === "source") this.loadMoreSourceCatalog();
         }
       },
       {
@@ -2547,6 +2360,12 @@ var app = {
     const rightBtn = container
       ? container.querySelector(":scope > .scroll-arrow.right")
       : null;
+    const setBtn = (b, show, edge) => {
+      if (!b) return;
+      b.style.display = show ? "flex" : "none";
+      b.disabled = edge;
+      b.classList.toggle("is-edge-hidden", edge);
+    };
     if (isInf) {
       if (!row._isWrapping) {
         const unit = row.scrollWidth / 3;
@@ -2566,44 +2385,22 @@ var app = {
           }
         }
       }
-      if (leftBtn) {
-        leftBtn.style.display = "flex";
-        leftBtn.disabled = false;
-        leftBtn.classList.remove("is-edge-hidden");
-      }
-      if (rightBtn) {
-        rightBtn.style.display = "flex";
-        rightBtn.disabled = false;
-        rightBtn.classList.remove("is-edge-hidden");
-      }
+      setBtn(leftBtn, true, false);
+      setBtn(rightBtn, true, false);
       return;
     }
     const hasOverflow = row.scrollWidth > row.clientWidth + 5;
     if (!hasOverflow) {
-      if (leftBtn) {
-        leftBtn.style.display = "none";
-        leftBtn.disabled = true;
-        leftBtn.classList.add("is-edge-hidden");
-      }
-      if (rightBtn) {
-        rightBtn.style.display = "none";
-        rightBtn.disabled = true;
-        rightBtn.classList.add("is-edge-hidden");
-      }
+      setBtn(leftBtn, false, true);
+      setBtn(rightBtn, false, true);
       return;
     }
-    const atStart = row.scrollLeft <= 5;
-    const atEnd = row.scrollLeft + row.clientWidth >= row.scrollWidth - 15;
-    if (leftBtn) {
-      leftBtn.style.display = "flex";
-      leftBtn.disabled = atStart;
-      leftBtn.classList.toggle("is-edge-hidden", atStart);
-    }
-    if (rightBtn) {
-      rightBtn.style.display = "flex";
-      rightBtn.disabled = atEnd;
-      rightBtn.classList.toggle("is-edge-hidden", atEnd);
-    }
+    setBtn(leftBtn, true, row.scrollLeft <= 5);
+    setBtn(
+      rightBtn,
+      true,
+      row.scrollLeft + row.clientWidth >= row.scrollWidth - 15,
+    );
   },
   async api(endpoint, params = {}, keyOverride = null, forceRefresh = false) {
     const norm = this.normalizeParams(params);
@@ -2640,22 +2437,34 @@ var app = {
       const url = new URL(`${BASE_URL}${endpoint}`);
       url.searchParams.append("api_key", keyOverride || this.getTmdbKey());
       for (let k in params) url.searchParams.append(k, params[k]);
-      try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error("API req failed");
-        const data = await res.json();
+      const cacheRes = (d) => {
         if (
           !isDetailAppend &&
-          data &&
-          (data.id ||
-            (Array.isArray(data.results) && data.results.length > 0) ||
-            Array.isArray(data.genres) ||
-            Array.isArray(data))
+          d &&
+          (d.id ||
+            (Array.isArray(d.results) && d.results.length > 0) ||
+            Array.isArray(d.genres) ||
+            Array.isArray(d))
         ) {
-          data._ts = Date.now();
-          this.lruSet(this.tmdbCache, cacheKey, data, "tmdb");
+          d._ts = Date.now();
+          this.lruSet(this.tmdbCache, cacheKey, d, "tmdb");
         }
-        return data;
+        return d;
+      };
+      const fetchTimed = async (u) => {
+        const ctrl =
+          typeof AbortController !== "undefined" ? new AbortController() : null;
+        const tId = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+        try {
+          return await fetch(u, ctrl ? { signal: ctrl.signal } : undefined);
+        } finally {
+          if (tId) clearTimeout(tId);
+        }
+      };
+      try {
+        const res = await fetchTimed(url);
+        if (!res.ok) throw new Error("API req failed");
+        return cacheRes(await res.json());
       } catch (e) {
         return {
           results: [],
@@ -2723,26 +2532,13 @@ var app = {
     }
   },
   getCountryOptions: function (target) {
-    if (target === "person") {
-      const credits = this.personAllCredits || [];
+    if (target === "person" || target === "source") {
+      const list =
+        (target === "person" ? this.personAllCredits : this.sourceAllTitles) ||
+        [];
       const ctrySet = new Set();
-      credits.forEach((c) => {
-        const code = this.getCountryCode(c);
-        if (code) ctrySet.add(code);
-      });
-      return Array.from(ctrySet)
-        .map((code) => ({
-          id: code,
-          name: this.countryMap[code] || code,
-          extra: code,
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-    }
-    if (target === "source") {
-      const titles = this.sourceAllTitles || [];
-      const ctrySet = new Set();
-      titles.forEach((t) => {
-        const code = this.getCountryCode(t);
+      list.forEach((item) => {
+        const code = this.getCountryCode(item);
         if (code) ctrySet.add(code);
       });
       return Array.from(ctrySet)
@@ -2772,9 +2568,6 @@ var app = {
       extra: c.code,
     }));
     return list;
-  },
-  searchCountry: function (query, target) {
-    this.searchFilterDropdown("country", query, target);
   },
   async fetchLanguages() {
     this.languagesList = await this.loadCachedConfig(
@@ -2811,28 +2604,23 @@ var app = {
         },
       ];
     }
-    if (target === "person") {
-      return [{ val: "known_for", name: "Known For" }];
-    }
-    if (target === "source") {
+    if (target === "person") return [{ val: "known_for", name: "Known For" }];
+    if (target === "source")
       return [
         { val: "trending", name: "Trending" },
         { val: "top_rated", name: "Top Rated" },
       ];
-    }
-    if (target === "explore" && this.exploreType === "person") {
+    if (target === "explore" && this.exploreType === "person")
       return [
         { val: "popular", name: "Popular" },
         { val: "trending", name: "Trending" },
       ];
-    }
-    if (target === "explore" && this.exploreType === "company") {
+    if (target === "explore" && this.exploreType === "company")
       return [
         { val: "popular", name: "Popular" },
         { val: "trending", name: "Trending" },
         { val: "top_rated", name: "Top Rated" },
       ];
-    }
     const isShows = this.exploreType === "tv";
     const hasAnime =
       target === "explore" &&
@@ -2875,14 +2663,7 @@ var app = {
     )
       return;
     const fieldKey = this.getFieldKey(key);
-    const prefix =
-      target === "block"
-        ? "bc-"
-        : target === "person"
-          ? "pf-"
-          : target === "source"
-            ? "sf-"
-            : "filter-";
+    const prefix = this.getScopePrefix(target);
     const drop = this.$g(`${prefix}${fieldKey}-drop`);
     if (drop && drop.style.display === "block") {
       drop.style.display = "none";
@@ -2913,32 +2694,17 @@ var app = {
     )
       return;
     const fieldKey = this.getFieldKey(key);
-    const prefix =
-      target === "block"
-        ? "bc"
-        : target === "person"
-          ? "pf"
-          : target === "source"
-            ? "sf"
-            : "filter";
-    const inp = this.$g(`${prefix}-${fieldKey}-input`);
+    const inp = this.$g(`${this.getScopePrefix(target)}${fieldKey}-input`);
     this.syncMultiInputUI(inp, true);
     if (inp) inp.focus();
     this.toggleFilterDropdown(key, target);
   },
   updateTypeInputWidth: function (target = "explore") {
-    const prefix =
-      target === "block"
-        ? "bc"
-        : target === "person"
-          ? "pf"
-          : target === "source"
-            ? "sf"
-            : "filter";
-    const inp = this.$g(`${prefix}-type-input`);
+    const prefix = this.getScopePrefix(target);
+    const inp = this.$g(`${prefix}type-input`);
     if (!inp) return;
-    const clr = this.$g(`${prefix}-type-clear`);
-    const curVal = this.$g(`${prefix}-type`)?.value;
+    const clr = this.$g(`${prefix}type-clear`);
+    const curVal = this.$g(`${prefix}type`)?.value;
     const hasClr =
       target === "explore"
         ? Boolean(curVal && curVal !== "all")
@@ -2970,25 +2736,8 @@ var app = {
         : "84px";
   },
   searchType: function (query, target) {
-    const prefix =
-      target === "block"
-        ? "bc"
-        : target === "person"
-          ? "pf"
-          : target === "source"
-            ? "sf"
-            : "filter";
-    const drop = this.$g(`${prefix}-type-drop`);
-    const clr = this.$g(`${prefix}-type-clear`);
-    if (clr) {
-      const curVal = this.$g(`${prefix}-type`)?.value;
-      const hasClr =
-        target === "explore"
-          ? Boolean(curVal && curVal !== "all")
-          : Boolean(curVal);
-      clr.style.display = hasClr ? "inline-flex" : "none";
-      this.updateTypeInputWidth(target);
-    }
+    const drop = this.$g(`${this.getScopePrefix(target)}type-drop`);
+    this.updateTypeInputWidth(target);
     const q = query.trim().toLowerCase();
     const opts = this.getTypeOptions(target).filter(
       (o) => !q || o.name.toLowerCase().includes(q),
@@ -3004,29 +2753,16 @@ var app = {
     );
   },
   selectType: function (val, name, target) {
-    const prefix =
-      target === "block"
-        ? "bc"
-        : target === "person"
-          ? "pf"
-          : target === "source"
-            ? "sf"
-            : "filter";
-    const inp = this.$g(`${prefix}-type-input`);
-    const hiddenId = this.$g(`${prefix}-type`);
-    const drop = this.$g(`${prefix}-type-drop`);
-    const clr = this.$g(`${prefix}-type-clear`);
+    const prefix = this.getScopePrefix(target);
+    const inp = this.$g(`${prefix}type-input`);
+    const hiddenId = this.$g(`${prefix}type`);
+    const drop = this.$g(`${prefix}type-drop`);
     if (hiddenId) hiddenId.value = val;
     if (inp) {
       const isDef =
         (target === "explore" && (!val || val === "all")) ||
         (target === "block" && !val);
       inp.value = isDef ? "" : name;
-    }
-    if (clr) {
-      const hasClr =
-        target === "explore" ? Boolean(val && val !== "all") : Boolean(val);
-      clr.style.display = hasClr ? "inline-flex" : "none";
     }
     this.updateTypeInputWidth(target);
     if (drop) {
@@ -3044,17 +2780,8 @@ var app = {
   },
   clearType: function (target) {
     const defVal = target === "explore" ? "all" : "";
-    const defName = "";
-    this.selectType(defVal, defName, target);
-    const prefix =
-      target === "block"
-        ? "bc"
-        : target === "person"
-          ? "pf"
-          : target === "source"
-            ? "sf"
-            : "filter";
-    const inp = this.$g(`${prefix}-type-input`);
+    this.selectType(defVal, "", target);
+    const inp = this.$g(`${this.getScopePrefix(target)}type-input`);
     if (inp) inp.focus();
   },
   getGenreOptions: function (target) {
@@ -3076,32 +2803,16 @@ var app = {
         ...gList,
       ];
     }
-    if (target === "person") {
-      const credits = this.personAllCredits || [];
+    if (target === "person" || target === "source") {
+      const items =
+        (target === "person" ? this.personAllCredits : this.sourceAllTitles) ||
+        [];
       const genreMap = new Map();
-      credits.forEach((c) => {
+      items.forEach((c) => {
         (c.genres || []).forEach((g) => {
           if (g && g.id) genreMap.set(String(g.id), g.name || String(g.id));
         });
         (c.genre_ids || []).forEach((gid) => {
-          const gName =
-            (this.genres.movie || []).find((x) => x.id === gid)?.name ||
-            (this.genres.tv || []).find((x) => x.id === gid)?.name;
-          if (gName) genreMap.set(String(gid), gName);
-        });
-      });
-      return Array.from(genreMap.entries())
-        .sort((a, b) => a[1].localeCompare(b[1]))
-        .map(([id, name]) => ({ id, name }));
-    }
-    if (target === "source") {
-      const titles = this.sourceAllTitles || [];
-      const genreMap = new Map();
-      titles.forEach((t) => {
-        (t.genres || []).forEach((g) => {
-          if (g && g.id) genreMap.set(String(g.id), g.name || String(g.id));
-        });
-        (t.genre_ids || []).forEach((gid) => {
           const gName =
             (this.genres.movie || []).find((x) => x.id === gid)?.name ||
             (this.genres.tv || []).find((x) => x.id === gid)?.name;
@@ -3163,32 +2874,28 @@ var app = {
     return list;
   },
   getSeasonOptions: function () {
-    return [
-      { id: "winter", name: "Winter" },
-      { id: "spring", name: "Spring" },
-      { id: "summer", name: "Summer" },
-      { id: "fall", name: "Fall" },
-    ];
+    return ["Winter", "Spring", "Summer", "Fall"].map((n) => ({
+      id: n.toLowerCase(),
+      name: n,
+    }));
   },
   getExpRoleOptions: function () {
-    if (this.exploreType === "person") {
+    if (this.exploreType === "person")
       return [
-        { id: "Acting", name: "Acting" },
-        { id: "Directing", name: "Directing" },
-        { id: "Writing", name: "Writing" },
-        { id: "Production", name: "Production" },
-        { id: "Camera", name: "Camera" },
-        { id: "Editing", name: "Editing" },
-        { id: "Sound", name: "Sound" },
-      ];
-    }
-    if (this.exploreType === "company") {
+        "Acting",
+        "Directing",
+        "Writing",
+        "Production",
+        "Camera",
+        "Editing",
+        "Sound",
+      ].map((x) => ({ id: x, name: x }));
+    if (this.exploreType === "company")
       return [
         { id: "platform", name: "Platform" },
         { id: "movie_studio", name: "Studio" },
         { id: "tv_network", name: "Network" },
       ];
-    }
     return [];
   },
   getFilterOptions: function (key, target) {
@@ -3201,27 +2908,13 @@ var app = {
       return this.getExpRoleOptions();
     return [];
   },
-  searchExpRole: function (query, target) {
-    this.searchFilterDropdown("expRole", query, target);
-  },
-  searchSeason: function (query, target) {
-    this.searchFilterDropdown("season", query, target);
-  },
   searchFilterDropdown: function (key, query, target) {
     const fieldKey = this.getFieldKey
       ? this.getFieldKey(key)
       : key === "genre2"
         ? "genre2"
         : key;
-    const prefix =
-      target === "block"
-        ? "bc-"
-        : target === "person"
-          ? "pf-"
-          : target === "source"
-            ? "sf-"
-            : "filter-";
-    const drop = this.$g(`${prefix}${fieldKey}-drop`);
+    const drop = this.$g(`${this.getScopePrefix(target)}${fieldKey}-drop`);
     if (!drop) return;
     const q = query.trim().toLowerCase();
     let opts = this.getFilterOptions(key, target);
@@ -3246,29 +2939,15 @@ var app = {
         .join(""),
     );
   },
-  searchGenre: function (query, target) {
-    this.searchFilterDropdown("genre", query, target);
-  },
-  searchGenre2: function (query, target) {
-    this.searchFilterDropdown("genre2", query, target);
-  },
   getYearOptions: function (target) {
-    if (target === "person") {
-      const credits = this.personAllCredits || [];
+    if (target === "person" || target === "source") {
+      const items =
+        (target === "person" ? this.personAllCredits : this.sourceAllTitles) ||
+        [];
       const yearSet = new Set();
-      credits.forEach((c) => {
-        const y = c.actingYear || this.getItemYear(c);
-        if (y && String(y).length === 4) yearSet.add(String(y));
-      });
-      return Array.from(yearSet)
-        .sort((a, b) => b.localeCompare(a))
-        .map((y) => ({ val: y, name: y }));
-    }
-    if (target === "source") {
-      const titles = this.sourceAllTitles || [];
-      const yearSet = new Set();
-      titles.forEach((t) => {
-        const y = this.getItemYear(t);
+      items.forEach((c) => {
+        const y =
+          (target === "person" ? c.actingYear : "") || this.getItemYear(c);
         if (y && String(y).length === 4) yearSet.add(String(y));
       });
       return Array.from(yearSet)
@@ -3277,14 +2956,8 @@ var app = {
     }
     const arr = [];
     for (let y = new Date().getFullYear(); y >= 1900; y--)
-      arr.push({
-        val: String(y),
-        name: String(y),
-      });
+      arr.push({ val: String(y), name: String(y) });
     return arr;
-  },
-  searchYear: function (query, target) {
-    this.searchFilterDropdown("year", query, target);
   },
   buildCard: function (item, typeOverride = null, isHistory = false) {
     if (!isHistory && item && item.id) {
@@ -3315,26 +2988,26 @@ var app = {
     const safeItem = this.encodeItem(this.toCardSummary(item, type));
     let rmBtn = "";
     if (isHistory === "bookmark") {
-      rmBtn = `<div class="remove-btn" onclick="event.stopPropagation();app.removeFromBookmark('${item.id}')">&times;</div>`;
+      rmBtn = `<div class="remove-btn" onclick="event.preventDefault();event.stopPropagation();app.removeFromBookmark('${item.id}')">&times;</div>`;
     } else if (
       typeof isHistory === "string" &&
       isHistory.startsWith("custom_list:")
     ) {
       const listId = isHistory.split(":")[1];
-      rmBtn = `<div class="remove-btn" onclick="event.stopPropagation();app.removeFromCustomList('${listId}','${item.id}')">&times;</div>`;
+      rmBtn = `<div class="remove-btn" onclick="event.preventDefault();event.stopPropagation();app.removeFromCustomList('${listId}','${item.id}')">&times;</div>`;
     } else if (isHistory === "browsing") {
-      rmBtn = `<div class="remove-btn" onclick="event.stopPropagation();app.removeFromBrowsingHistory('${item.id}')">&times;</div>`;
+      rmBtn = `<div class="remove-btn" onclick="event.preventDefault();event.stopPropagation();app.removeFromBrowsingHistory('${item.id}')">&times;</div>`;
     } else if (
       isHistory &&
       isHistory !== "mylist" &&
       isHistory !== "watched" &&
       isHistory !== "markedaswatched"
     ) {
-      rmBtn = `<div class="remove-btn" onclick="event.stopPropagation();app.removeFromHistory('${item.id}')">&times;</div>`;
+      rmBtn = `<div class="remove-btn" onclick="event.preventDefault();event.stopPropagation();app.removeFromHistory('${item.id}')">&times;</div>`;
     }
     const btnStar = savedInfo.icon;
     const btnClass = savedInfo.btnClass;
-    const btnClickAttr = `onclick="event.stopPropagation();app.handleBookmarkBtnClick('${safeItem}',this)"`;
+    const btnClickAttr = `onclick="event.preventDefault();event.stopPropagation();app.handleBookmarkBtnClick('${safeItem}',this)"`;
     const watchedBadge = isWatched
       ? `<div class="watched-badge" title="Watched">${EYE_SVG(13, 13)}</div>`
       : "";
@@ -3377,11 +3050,7 @@ var app = {
       cardMetaHtml += `<span class="badge-ctry-${type}-${item.id}" style="display:none;"></span>`;
       this.queueMetaFetch(item.id, type);
     }
-    const titleLen = (title || "").length;
-    let titleSizeClass = "";
-    if (titleLen > 70) titleSizeClass = "title-xxs";
-    else if (titleLen > 45) titleSizeClass = "title-xs";
-    else if (titleLen > 25) titleSizeClass = "title-sm";
+    const titleSizeClass = this.getTitleSizeClass((title || "").length);
     const cachedRate =
       this.starRatingCache?.[`${type}_${item.id}`] ||
       this.starRatingCache?.[item.id];
@@ -3413,7 +3082,6 @@ var app = {
     if (item.id && !String(item.id).startsWith("ani_")) {
       this.queueMetaFetch(item.id, type);
     }
-    if (type === "tv" && item.id) this.queueAnimePrewarm(item);
     const roleHtml = item.personRole
       ? '<div class="card-person-role" title="' +
         item.personRole +
@@ -3421,7 +3089,7 @@ var app = {
         item.personRole +
         "</div>"
       : "";
-    return `<div class="poster-card" data-show-id="${item.id}" data-show-type="${type}" onmouseenter="app.prefetchShowinfo('${item.id}','${type}')" onpointerenter="app.prefetchShowinfo('${item.id}','${type}')" onclick="app.openShowinfo('${item.id}','${type}')"><div class="poster-img-container"><img src="${img}" class="poster-img" loading="lazy">${overlayHtml}${rmBtn}<div class="${btnClass}" ${btnClickAttr}>${btnStar}</div>${watchedBadge}</div><div class="card-title" title="${title}">${title}</div><div class="card-meta">${cardMetaHtml}</div>${roleHtml}</div>`;
+    return `<a href="?view=showinfo&type=${type}&id=${item.id}" class="poster-card" data-show-id="${item.id}" data-show-type="${type}" onmouseenter="app.prefetchShowinfo('${item.id}','${type}')" onpointerenter="app.prefetchShowinfo('${item.id}','${type}')" onclick="if(event.ctrlKey||event.metaKey||event.shiftKey)return;event.preventDefault();app.openShowinfo('${item.id}','${type}')"><div class="poster-img-container"><img src="${img}" class="poster-img" loading="lazy">${overlayHtml}${rmBtn}<div class="${btnClass}" ${btnClickAttr}>${btnStar}</div>${watchedBadge}</div><div class="card-title" title="${title}">${title}</div><div class="card-meta">${cardMetaHtml}</div>${roleHtml}</a>`;
   },
   extractCountryCodeFromBirthplace: function (place) {
     if (!place || typeof place !== "string") return "";
@@ -3517,25 +3185,70 @@ var app = {
     }
     return "";
   },
+  getTitleSizeClass: function (len) {
+    return len > 70
+      ? "title-xxs"
+      : len > 45
+        ? "title-xs"
+        : len > 25
+          ? "title-sm"
+          : "";
+  },
+  _buildEntityCard: function (
+    cls,
+    dataAttr,
+    onclick,
+    img,
+    imgExtra,
+    name,
+    label,
+    ctryMetaHtml,
+    ovCtryHtml,
+  ) {
+    const safeNameAttr = name.replace(/"/g, "&quot;");
+    const titleSizeClass = this.getTitleSizeClass(name.length);
+    const overlayHtml =
+      '<div class="poster-overlay"><div class="poster-overlay-title ' +
+      titleSizeClass +
+      '">' +
+      name +
+      '</div><div class="poster-overlay-meta">' +
+      label +
+      ovCtryHtml +
+      "</div></div>";
+    return (
+      '<div class="poster-card' +
+      cls +
+      '" ' +
+      dataAttr +
+      ' onclick="' +
+      onclick +
+      '"><div class="poster-img-container"><img src="' +
+      img +
+      '" class="poster-img" loading="lazy"' +
+      imgExtra +
+      ">" +
+      overlayHtml +
+      '</div><div class="card-title" title="' +
+      safeNameAttr +
+      '">' +
+      name +
+      '</div><div class="card-meta"><span>' +
+      label +
+      "</span>" +
+      ctryMetaHtml +
+      "</div></div>"
+    );
+  },
   buildPersonExploreCard: function (person) {
     if (!person || !person.id || !person.profile_path) return "";
-    const name = person.name || "Person";
-    const safeNameAttr = name.replace(/"/g, "&quot;");
     const dept = person.known_for_department || "Acting";
-    const roleLabel = String(dept).toUpperCase();
     const ctry = person._country || "";
-    const img = this.getImg(person.profile_path, "poster");
-    const titleLen = name.length;
-    let titleSizeClass = "";
-    if (titleLen > 70) titleSizeClass = "title-xxs";
-    else if (titleLen > 45) titleSizeClass = "title-xs";
-    else if (titleLen > 25) titleSizeClass = "title-sm";
     const ctryMetaSpan = ctry
       ? '<span class="card-meta-dot">&bull;</span><span>' + ctry + "</span>"
       : '<span class="badge-person-ctry-' +
         person.id +
         '" style="display:none;"></span>';
-    const cardMetaHtml = "<span>" + roleLabel + "</span>" + ctryMetaSpan;
     const ovCtrySpan = ctry
       ? '<span class="badge-person-ov-ctry-' +
         person.id +
@@ -3545,87 +3258,50 @@ var app = {
       : '<span class="badge-person-ov-ctry-' +
         person.id +
         '" style="display:none;"></span>';
-    const overlayHtml =
-      '<div class="poster-overlay"><div class="poster-overlay-title ' +
-      titleSizeClass +
-      '">' +
-      name +
-      '</div><div class="poster-overlay-meta">' +
-      roleLabel +
-      ovCtrySpan +
-      "</div></div>";
-    const safeDept = dept.replace(/'/g, "\\'");
-    return (
-      '<div class="poster-card" data-person-id="' +
-      person.id +
-      '" onclick="app.openPerson(\'' +
-      person.id +
-      "',true,false,'" +
-      safeDept +
-      '\')"><div class="poster-img-container"><img src="' +
-      img +
-      '" class="poster-img" loading="lazy">' +
-      overlayHtml +
-      '</div><div class="card-title" title="' +
-      safeNameAttr +
-      '">' +
-      name +
-      '</div><div class="card-meta">' +
-      cardMetaHtml +
-      "</div></div>"
+    return this._buildEntityCard(
+      "",
+      'data-person-id="' + person.id + '"',
+      "app.openPerson('" +
+        person.id +
+        "',true,false,'" +
+        dept.replace(/'/g, "\\'") +
+        "')",
+      this.getImg(person.profile_path, "poster"),
+      "",
+      person.name || "Person",
+      String(dept).toUpperCase(),
+      ctryMetaSpan,
+      ovCtrySpan,
     );
   },
   buildCompanyExploreCard: function (company) {
     if (!company || !company.id || !company.logo_path) return "";
     const name = company.name || "Company";
-    const safeNameAttr = name.replace(/"/g, "&quot;");
-    const safeNameJs = name.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     const sourceType =
       company._sourceType === "network" ? "network" : "company";
     const typeLabel =
       company._catLabel || (sourceType === "network" ? "NETWORK" : "STUDIO");
     let ctry = company.origin_country || "";
     if (ctry === "GB") ctry = "UK";
-    const img = this.getImg(company.logo_path, "poster");
-    const titleLen = name.length;
-    let titleSizeClass = "";
-    if (titleLen > 70) titleSizeClass = "title-xxs";
-    else if (titleLen > 45) titleSizeClass = "title-xs";
-    else if (titleLen > 25) titleSizeClass = "title-sm";
-    const ctryMetaSpan = ctry
-      ? '<span class="card-meta-dot">&bull;</span><span>' + ctry + "</span>"
-      : "";
-    const cardMetaHtml = "<span>" + typeLabel + "</span>" + ctryMetaSpan;
-    const ovCtryText = ctry ? " &bull; " + ctry : "";
-    const overlayHtml =
-      '<div class="poster-overlay"><div class="poster-overlay-title ' +
-      titleSizeClass +
-      '">' +
-      name +
-      '</div><div class="poster-overlay-meta">' +
-      typeLabel +
-      ovCtryText +
-      "</div></div>";
-    return (
-      '<div class="poster-card poster-card-company" data-source-id="' +
-      company.id +
-      '" onclick="app.openSource(\'' +
-      company.id +
-      "','" +
-      sourceType +
-      "','" +
-      safeNameJs +
-      '\')"><div class="poster-img-container"><img src="' +
-      img +
-      '" class="poster-img" loading="lazy" crossorigin="anonymous" onload="app.applyCompanyLogoBg(this)" onerror="this.classList.add(\'loaded\')">' +
-      overlayHtml +
-      '</div><div class="card-title" title="' +
-      safeNameAttr +
-      '">' +
-      name +
-      '</div><div class="card-meta">' +
-      cardMetaHtml +
-      "</div></div>"
+    const safeNameJs = name.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    return this._buildEntityCard(
+      " poster-card-company",
+      'data-source-id="' + company.id + '"',
+      "app.openSource('" +
+        company.id +
+        "','" +
+        sourceType +
+        "','" +
+        safeNameJs +
+        "')",
+      this.getImg(company.logo_path, "poster"),
+      ' crossorigin="anonymous" onload="app.applyCompanyLogoBg(this)" onerror="this.classList.add(\'loaded\')"',
+      name,
+      typeLabel,
+      ctry
+        ? '<span class="card-meta-dot">&bull;</span><span>' + ctry + "</span>"
+        : "",
+      ctry ? " &bull; " + ctry : "",
     );
   },
   clearBrowserAndAppCaches: function (fullReset = false) {
@@ -3645,16 +3321,20 @@ var app = {
       window.location.href = window.location.pathname;
       return;
     }
-    this.cardItemCache = {};
-    this.tmdbCache = {};
-    this.animeCache = {};
-    this.episodeCache = {};
-    this.showDetailsCache = {};
-    this.tvTypeCache = {};
-    this.starRatingCache = {};
+    [
+      "cardItemCache",
+      "tmdbCache",
+      "animeCache",
+      "episodeCache",
+      "showDetailsCache",
+      "tvTypeCache",
+      "starRatingCache",
+      "discoveredNetworks",
+      "networkSearchCache",
+    ].forEach((k) => {
+      this[k] = {};
+    });
     this.watchProvidersList = null;
-    this.discoveredNetworks = {};
-    this.networkSearchCache = {};
     this.$storeSet("tmdb_genres_cache", null);
     this.$storeSet("tmdb_countries_cache", null);
     this.$storeSet("sh_recent_searches", []);
@@ -3684,7 +3364,11 @@ var app = {
   isBlocked: function (item, typeOverride = null) {
     if (!item) return false;
     const id = typeof item === "object" ? item.id : item;
-    const numId = parseInt(id);
+    const rawIdStr = id != null ? String(id) : "";
+    const numId = parseInt(
+      rawIdStr.startsWith("ani_") ? rawIdStr.slice(4) : rawIdStr,
+      10,
+    );
     const isValidObj =
       typeof item === "object" &&
       item.id &&
@@ -3694,15 +3378,15 @@ var app = {
     if (
       isValidObj &&
       this.deadIds &&
-      (this.deadIds.has(String(id)) || this.deadIds.has(numId))
+      (this.deadIds.has(rawIdStr) || this.deadIds.has(numId))
     ) {
-      this.deadIds.delete(String(id));
+      this.deadIds.delete(rawIdStr);
       this.deadIds.delete(numId);
     }
     if (
       !isValidObj &&
       this.deadIds &&
-      (this.deadIds.has(String(id)) || this.deadIds.has(numId))
+      (this.deadIds.has(rawIdStr) || this.deadIds.has(numId))
     )
       return true;
     const type =
@@ -3747,6 +3431,7 @@ var app = {
       const rawDateStr0 = String(
         item.release_date || item.first_air_date || item.air_date || "",
       ).trim();
+      const relTs0 = rawDateStr0 ? Date.parse(rawDateStr0) : NaN;
       const hasDate = Boolean(
         rawDateStr0 || (item.year && String(item.year).trim()),
       );
@@ -3769,16 +3454,7 @@ var app = {
       )
         return true;
       const itemYr = parseInt(this.getItemYear(item), 10);
-      const rawDateStr = (
-        item.release_date ||
-        item.first_air_date ||
-        item.air_date ||
-        ""
-      ).trim();
-      if (rawDateStr) {
-        const relTs = Date.parse(rawDateStr);
-        if (!isNaN(relTs) && relTs - Date.now() >= 365 * 86400000) return true;
-      }
+      if (!isNaN(relTs0) && relTs0 - Date.now() >= 365 * 86400000) return true;
       if (itemYr && itemYr > new Date().getFullYear() + 1) return true;
       if (
         this.isAnimeItem(item) &&
@@ -3962,22 +3638,43 @@ var app = {
     );
   },
   loadBlockList: function () {
+    this.hidePageReloadOverlay();
     const catCont = this.$g("cat-blocklist-container");
-    if (this.catBlocklist.length === 0) {
+    const catCountEl = this.$g("block-cat-count");
+    const titleCountEl = this.$g("block-title-count");
+    const clearBtn = this.$g("clear-blocklist-btn");
+    const catLen = (this.catBlocklist || []).length;
+    const titleLen = (this.blocklist || []).length;
+    if (catCountEl) {
+      catCountEl.textContent = String(catLen);
+      catCountEl.style.display = catLen > 0 ? "inline-flex" : "none";
+    }
+    if (titleCountEl) {
+      titleCountEl.textContent = String(titleLen);
+      titleCountEl.style.display = titleLen > 0 ? "inline-flex" : "none";
+    }
+    if (clearBtn) {
+      clearBtn.style.display = catLen + titleLen > 0 ? "inline-flex" : "none";
+    }
+    if (catLen === 0) {
       catCont.innerHTML =
-        '<div class="msg-box" style="text-align:center;grid-column:1/-1;width:100%;padding:10px 0;font-size:0.9rem;">No category blocks added.</div>';
+        '<div class="blocklist-empty-note">No category blocks added.</div>';
     } else {
       catCont.innerHTML = this.catBlocklist
         .map(
           (r, idx) =>
-            `<div class="block-card"><span class="block-card-text">${r.label}</span><button class="block-delete-btn" onclick="app.removeCatBlock(${idx})">&times;</button></div>`,
+            '<div class="blocklist-cat-chip"><span class="blocklist-cat-chip-text">' +
+            this.escListHtml(r.label) +
+            '</span><button type="button" class="blocklist-cat-chip-del" onclick="app.removeCatBlock(' +
+            idx +
+            ')" title="Remove Rule">&times;</button></div>',
         )
         .join("");
     }
     const container = this.$g("blocklist-container");
-    if (this.blocklist.length === 0) {
+    if (titleLen === 0) {
       container.innerHTML =
-        '<div class="msg-box" style="text-align:center;grid-column:1/-1;width:100%;padding:20px 0;">No blocked items.</div>';
+        '<div class="blocklist-empty-note" style="grid-column:1/-1;">No blocked items.</div>';
       return;
     }
     container.innerHTML = this.blocklist
@@ -3988,13 +3685,10 @@ var app = {
     const inp = this.$g("block-search-input");
     const query = inp.value.trim();
     if (!query) return;
-    this.startLoader();
     const sec = this.$g("block-search-section");
     const grid = this.$g("block-search-grid");
     if (sec) sec.style.display = "block";
-    if (grid)
-      grid.innerHTML =
-        '<div class="dots-loader"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>';
+    if (grid) grid.innerHTML = DOTS_HTML;
     const data = await this.api("/search/multi", {
       query: query,
     });
@@ -4019,7 +3713,6 @@ var app = {
         })
         .join("");
     }
-    this.stopLoader();
   },
   toggleBlockItem: function (safeStr) {
     const item = this.decodeItem(safeStr);
@@ -4060,11 +3753,91 @@ var app = {
       el.classList.remove("active");
     }, 2000);
   },
+  parseLocalReleaseDate: function (dateStr) {
+    if (!dateStr) return null;
+    const m = String(dateStr)
+      .trim()
+      .match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const d = new Date(dateStr);
+    return isNaN(d.getTime()) ? null : d;
+  },
+  hasDigitalOrPhysicalRelease: function (data, now = new Date()) {
+    if (!data || !data.release_dates || !data.release_dates.results)
+      return false;
+    let found = false;
+    data.release_dates.results.forEach((c) => {
+      (c.release_dates || []).forEach((r) => {
+        if ([4, 5].includes(r.type)) {
+          const d = r.release_date ? new Date(r.release_date) : null;
+          if (d && !isNaN(d.getTime()) && d <= now) found = true;
+        }
+      });
+    });
+    return found;
+  },
+  isMovieInTheatricalWindow: function (data) {
+    if (!data || !data.release_date) return false;
+    const now = new Date();
+    const relD = this.parseLocalReleaseDate(data.release_date);
+    if (!relD) return false;
+    const diffDays = (now - relD) / (1000 * 60 * 60 * 24);
+    if (diffDays < 0 || diffDays > 45) return false;
+    return !this.hasDigitalOrPhysicalRelease(data, now);
+  },
+  isTitleReleased: function (data, typeOverride = null) {
+    if (!data) return false;
+    const type =
+      typeOverride ||
+      data.media_type ||
+      (data.seasons || data.first_air_date ? "tv" : "movie");
+    const status = String(data.status || "Unknown").toLowerCase();
+    if (data.is_anilist)
+      return ["finished", "releasing", "ended", "released"].includes(status);
+    if (type === "movie") {
+      if (status !== "released") return false;
+      if (data.release_date) {
+        const now = new Date();
+        const relD = this.parseLocalReleaseDate(data.release_date);
+        if (relD && now < relD && !this.hasDigitalOrPhysicalRelease(data, now))
+          return false;
+      }
+      return true;
+    }
+    const validSeasons =
+      typeof this.isSeasonAired === "function"
+        ? (data.seasons || []).filter((s) => this.isSeasonAired(s))
+        : (data.seasons || []).filter((s) => s && s.season_number > 0);
+    return (
+      [
+        "released",
+        "returning series",
+        "in production",
+        "ended",
+        "canceled",
+        "cancelled",
+        "pilot",
+      ].includes(status) || validSeasons.length > 0
+    );
+  },
+  isTitlePlayable: function (data, typeOverride = null) {
+    if (!data) return false;
+    const type =
+      typeOverride ||
+      data.media_type ||
+      (data.seasons || data.first_air_date ? "tv" : "movie");
+    if (!this.isTitleReleased(data, type)) return false;
+    if (type === "movie" && this.isMovieInTheatricalWindow(data)) return false;
+    return true;
+  },
   async resolveHeroItem(it, type) {
     if (!it || !it.id) return null;
     try {
       const details = await this.api(`/${type}/${it.id}`, {
-        append_to_response: "images,credits,external_ids",
+        append_to_response:
+          type === "movie"
+            ? "images,credits,external_ids,release_dates"
+            : "images,credits,external_ids",
         include_image_language: "en,null",
       });
       if (details) {
@@ -4100,6 +3873,11 @@ var app = {
       return {
         ...it,
         media_type: type,
+        status: details?.status || it.status || "",
+        release_date: details?.release_date || it.release_date || "",
+        first_air_date: details?.first_air_date || it.first_air_date || "",
+        seasons: details?.seasons || it.seasons || [],
+        release_dates: details?.release_dates || it.release_dates || null,
         logo_path: logoPath,
         fanart_logo: fanartUrl,
         credits: details?.credits || {
@@ -4114,8 +3892,8 @@ var app = {
     const rawLimit =
       this.uiPrefs && this.uiPrefs.showcaseLimit
         ? this.uiPrefs.showcaseLimit
-        : 20;
-    const limit = Math.min(50, Math.max(10, parseInt(rawLimit, 10) || 20));
+        : 24;
+    const limit = Math.min(50, Math.max(10, parseInt(rawLimit, 10) || 24));
     let pg1 = 1,
       pg2 = 2;
     if (isRand && ep.startsWith("/discover")) {
@@ -4191,8 +3969,60 @@ var app = {
         }
       };
       if (img.complete && img.naturalWidth > 0) mark();
-      else img.addEventListener("load", mark, { once: true });
+      else if (img.complete && img.naturalWidth === 0) {
+        if (img.classList.contains("poster-img")) this.handlePosterError(img);
+        else mark();
+      } else {
+        img.addEventListener("load", mark, { once: true });
+        img.addEventListener(
+          "error",
+          () => {
+            if (!img.classList.contains("poster-img")) mark();
+          },
+          { once: true },
+        );
+      }
     });
+  },
+  _sampleImgAvgHex: function (
+    imgEl,
+    minAlpha = 30,
+    mult = 1,
+    skipDark = false,
+  ) {
+    try {
+      const c = document.createElement("canvas");
+      c.width = 16;
+      c.height = 16;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      if (!ctx || imgEl.naturalWidth <= 0) return null;
+      ctx.drawImage(imgEl, 0, 0, 16, 16);
+      const d = ctx.getImageData(0, 0, 16, 16).data;
+      let r = 0,
+        g = 0,
+        b = 0,
+        cnt = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] >= minAlpha) {
+          r += d[i];
+          g += d[i + 1];
+          b += d[i + 2];
+          cnt++;
+        }
+      }
+      if (!cnt) return null;
+      const avgR = (r / cnt) * mult,
+        avgG = (g / cnt) * mult,
+        avgB = (b / cnt) * mult;
+      if (skipDark && avgR < 38 && avgG < 38 && avgB < 38) return "FALLBACK";
+      const toHex = (n) =>
+        Math.max(0, Math.min(255, Math.round(n)))
+          .toString(16)
+          .padStart(2, "0");
+      return "#" + toHex(avgR) + toHex(avgG) + toHex(avgB);
+    } catch (e) {
+      return skipDark ? "FALLBACK" : null;
+    }
   },
   applyCompanyLogoBg: function (imgEl) {
     if (!imgEl) return;
@@ -4212,50 +4042,17 @@ var app = {
       imgEl.classList.add("loaded");
       return;
     }
-    try {
-      const c = document.createElement("canvas");
-      c.width = 16;
-      c.height = 16;
-      const ctx = c.getContext("2d", { willReadFrequently: true });
-      if (ctx && imgEl.naturalWidth > 0) {
-        ctx.drawImage(imgEl, 0, 0, 16, 16);
-        const d = ctx.getImageData(0, 0, 16, 16).data;
-        let r = 0,
-          g = 0,
-          b = 0,
-          cnt = 0;
-        for (let i = 0; i < d.length; i += 4) {
-          if (d[i + 3] >= 30) {
-            r += d[i];
-            g += d[i + 1];
-            b += d[i + 2];
-            cnt++;
-          }
-        }
-        if (cnt > 0 && box) {
-          const avgR = r / cnt,
-            avgG = g / cnt,
-            avgB = b / cnt;
-          if (!(avgR < 38 && avgG < 38 && avgB < 38)) {
-            const toHex = (n) =>
-              Math.max(0, Math.min(255, Math.round(n)))
-                .toString(16)
-                .padStart(2, "0");
-            const hex = "#" + toHex(avgR) + toHex(avgG) + toHex(avgB);
-            if (src) this._companyBgCache[src] = hex;
-            box.style.background =
-              "radial-gradient(circle at 50% 45%, " +
-              hex +
-              "66 0%, " +
-              hex +
-              "29 100%)";
-          } else if (src) {
-            this._companyBgCache[src] = "FALLBACK";
-          }
-        }
-      }
-    } catch (e) {
-      if (src) this._companyBgCache[src] = "FALLBACK";
+    const res = box ? this._sampleImgAvgHex(imgEl, 30, 1, true) : null;
+    if (res && res !== "FALLBACK") {
+      if (src) this._companyBgCache[src] = res;
+      box.style.background =
+        "radial-gradient(circle at 50% 45%, " +
+        res +
+        "66 0%, " +
+        res +
+        "29 100%)";
+    } else if (src && res === "FALLBACK") {
+      this._companyBgCache[src] = "FALLBACK";
     }
     imgEl.classList.add("loaded");
   },
@@ -4270,8 +4067,8 @@ var app = {
     const rawLimit =
       this.uiPrefs && this.uiPrefs.showcaseLimit
         ? this.uiPrefs.showcaseLimit
-        : 20;
-    const limit = Math.min(50, Math.max(10, parseInt(rawLimit, 10) || 20));
+        : 24;
+    const limit = Math.min(50, Math.max(10, parseInt(rawLimit, 10) || 24));
     const html = unique
       .slice(0, limit)
       .map((i) => this.buildCard(i, type))
@@ -4567,41 +4364,37 @@ var app = {
   },
   getSavedBtnInfo: function (id, isShowinfo = false, item = null) {
     const { inBookmark, inCustom } = this.getSavedStatus(id, item);
-    const sz = isShowinfo ? 15 : 12;
-    if (inBookmark && inCustom) {
-      return {
-        icon: CHECK_SVG(sz, sz),
-        color: "#378EF0",
-        btnClass: "bookmark-btn saved saved-both",
-        inBookmark: true,
-        inCustom: true,
-      };
-    }
-    if (inBookmark) {
-      return {
-        icon: STAR_SVG(sz, sz),
-        color: "#378EF0",
-        btnClass: "bookmark-btn saved",
-        inBookmark: true,
-        inCustom: false,
-      };
-    }
-    if (inCustom) {
-      return {
-        icon: CHECK_SVG(sz, sz),
-        color: "#ffffff",
-        btnClass: "bookmark-btn in-custom",
-        inBookmark: false,
-        inCustom: true,
-      };
-    }
-    return {
-      icon: PLUS_SVG(sz, sz, 4),
-      color: isShowinfo ? "#ffffff" : "",
-      btnClass: "bookmark-btn",
-      inBookmark: false,
-      inCustom: false,
-    };
+    const isHero = isShowinfo === "hero";
+    const sz = isHero ? 20 : isShowinfo ? 15 : 12;
+    const baseCls = isHero
+      ? "hero-action-btn hero-bookmark-btn"
+      : "bookmark-btn";
+    const cls =
+      baseCls +
+      (inBookmark
+        ? inCustom
+          ? " saved saved-both"
+          : " saved"
+        : inCustom
+          ? " in-custom"
+          : "");
+    const icon = inCustom
+      ? isHero
+        ? CHECK_BTN_SVG(sz, sz)
+        : CHECK_SVG(sz, sz)
+      : inBookmark
+        ? isHero
+          ? STAR_BTN_SVG(sz, sz)
+          : STAR_SVG(sz, sz)
+        : isHero
+          ? PLUS_BTN_SVG(sz, sz)
+          : PLUS_SVG(sz, sz, 4);
+    const color = inBookmark
+      ? "#378EF0"
+      : inCustom || isShowinfo || isHero
+        ? "#ffffff"
+        : "";
+    return { icon, color, btnClass: cls, inBookmark, inCustom };
   },
   applySavedBtnState: function (btn, info, isShowinfo = false) {
     if (!btn || !info) return;
@@ -4632,39 +4425,30 @@ var app = {
       : targetList
         ? targetList.name
         : "List";
-
+    if (isBookmark && !this.myList) this.myList = {};
+    if (!isBookmark && targetList && !targetList.items) targetList.items = {};
+    const map = isBookmark ? this.myList : targetList?.items;
     let isRemoving = false;
-    if (isBookmark) {
-      if (!this.myList) this.myList = {};
-      const existingKey = Array.from(eqIds).find((eid) =>
-        Boolean(this.myList[eid]),
-      );
+    if (map) {
+      const existingKey = Array.from(eqIds).find((eid) => Boolean(map[eid]));
       isRemoving = action === "remove" || Boolean(existingKey);
-      if (isRemoving) {
-        eqIds.forEach((eid) => delete this.myList[eid]);
-      } else {
+      eqIds.forEach((eid) => delete map[eid]);
+      if (!isRemoving) {
         summary.addedAt = Date.now();
-        eqIds.forEach((eid) => delete this.myList[eid]);
-        this.myList[idStr] = summary;
-        if (summary.poster_path && typeof this.applyCardPosterBg === "function")
+        map[idStr] = summary;
+        if (
+          isBookmark &&
+          summary.poster_path &&
+          typeof this.applyCardPosterBg === "function"
+        )
           this.applyCardPosterBg(null, summary.poster_path);
       }
-      this.$storeSet("mySavedList", this.myList);
-    } else if (targetList) {
-      if (!targetList.items) targetList.items = {};
-      const existingKey = Array.from(eqIds).find((eid) =>
-        Boolean(targetList.items[eid]),
-      );
-      isRemoving = action === "remove" || Boolean(existingKey);
-      if (isRemoving) {
-        eqIds.forEach((eid) => delete targetList.items[eid]);
+      if (isBookmark) {
+        this.$storeSet("mySavedList", this.myList);
       } else {
-        summary.addedAt = Date.now();
-        eqIds.forEach((eid) => delete targetList.items[eid]);
-        targetList.items[idStr] = summary;
+        targetList.updatedAt = Date.now();
+        this.$storeSet("sh_custom_lists", this.customLists);
       }
-      targetList.updatedAt = Date.now();
-      this.$storeSet("sh_custom_lists", this.customLists);
     }
     this.syncAllCardStars(idStr, item);
     if (this.currentView === "mylist") {
@@ -4710,6 +4494,23 @@ var app = {
         true,
       );
     }
+    const hBtn = this.$g("hero-bookmark-btn");
+    const curHero = this.heroItems && this.heroItems[this.heroIdx];
+    if (hBtn && curHero) {
+      const heroMatches =
+        !idStr ||
+        (eqIds &&
+          (eqIds.has(String(curHero.id)) ||
+            Array.from(this.getEquivalentIds(curHero.id, curHero)).some((eid) =>
+              eqIds.has(eid),
+            )));
+      if (heroMatches)
+        this.applySavedBtnState(
+          hBtn,
+          this.getSavedBtnInfo(curHero.id, "hero", curHero),
+          "hero",
+        );
+    }
   },
   sortMediaByYear: function (list, order, dateField = null) {
     if (!list || !order) return list;
@@ -4752,33 +4553,22 @@ var app = {
     const isAnimeGenre =
       inp.id === "filter-genre-input" &&
       this.getMultiList("genre").some((item) => item.id === "anime");
-    if (isAnimeGenre) {
+    if (isAnimeGenre || (hasTags && !forceOpen && !inp.value)) {
       inp.style.display = "none";
       inp.style.width = "0px";
       inp.placeholder = "";
       inp.style.minWidth = "0px";
       inp.style.padding = "0";
+      if (btn) btn.style.display = isAnimeGenre ? "none" : "inline-flex";
+    } else if (hasTags) {
+      inp.style.display = "inline-block";
+      inp.style.width = inp.value
+        ? Math.max(24, Math.round(inp.value.length * 8.5) + 8) + "px"
+        : "24px";
+      inp.placeholder = "...";
+      inp.style.minWidth = "24px";
+      inp.style.padding = "0 4px";
       if (btn) btn.style.display = "none";
-      return;
-    }
-    if (hasTags) {
-      if (forceOpen || inp.value) {
-        inp.style.display = "inline-block";
-        inp.style.width = inp.value
-          ? Math.max(24, Math.round(inp.value.length * 8.5) + 8) + "px"
-          : "24px";
-        inp.placeholder = "...";
-        inp.style.minWidth = "24px";
-        inp.style.padding = "0 4px";
-        if (btn) btn.style.display = "none";
-      } else {
-        inp.style.display = "none";
-        inp.style.width = "0px";
-        inp.placeholder = "";
-        inp.style.minWidth = "0px";
-        inp.style.padding = "0";
-        if (btn) btn.style.display = "inline-flex";
-      }
     }
   },
   async handleLogoError(imgEl, type, id, tvdbId, fallbackText) {
@@ -5039,7 +4829,14 @@ var app = {
       else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
     }
   },
+  toggleAutoNext: function (enabled) {
+    this.autoNextEnabled = Boolean(enabled);
+    this.$storeSet("sh_auto_next", this.autoNextEnabled);
+    const chk = this.$g("w-auto-next-toggle");
+    if (chk) chk.checked = this.autoNextEnabled;
+  },
   setupPlayerListeners: function () {
+    this.autoNextEnabled = this.$storeGet("sh_auto_next", true) !== false;
     window.addEventListener("message", (event) => {
       let data = event.data;
       if (typeof data === "string") {
@@ -5095,7 +4892,13 @@ var app = {
           "finished",
           "end",
         ].includes(evType);
-        if (!isNaN(prog) && prog > 10 && !isEnded) {
+        const isSaneProg = !(
+          !isNaN(dur) &&
+          dur > 0 &&
+          !isNaN(prog) &&
+          prog > dur + 30
+        );
+        if (!isNaN(prog) && prog > 10 && !isEnded && isSaneProg) {
           if (!isNaN(dur) && dur > 0 && dur - prog <= 15) {
             this.removeWatchProgress(pKey);
           } else {
@@ -5108,14 +4911,20 @@ var app = {
           }
         }
         const isNearEnd =
-          !isNaN(dur) && dur > 0 && !isNaN(prog) && prog > 0 && dur - prog <= 8;
+          !isNaN(dur) &&
+          dur > 0 &&
+          !isNaN(prog) &&
+          prog > 0 &&
+          dur - prog >= -30 &&
+          dur - prog <= 1.5;
         const isPausedNearEnd =
           ["pause", "paused"].includes(evType) &&
           !isNaN(dur) &&
           dur > 0 &&
           !isNaN(prog) &&
           prog > 0 &&
-          dur - prog <= 14;
+          dur - prog >= -30 &&
+          dur - prog <= 2;
         if (isEnded || isNearEnd || isPausedNearEnd) {
           this.removeWatchProgress(pKey);
           triggerNext = true;
@@ -5213,6 +5022,10 @@ var app = {
           outerType === "next_episode_available" ||
           outerType === "cinelite_request_addons" ||
           outerType === "player_title" ||
+          outerType === "player_billable_view" ||
+          outerType === "storage_set" ||
+          outerType === "cursor_hide" ||
+          outerType === "cursor_show" ||
           outerEv === "status" ||
           outerType === "vidrift:ui-hidden" ||
           outerType === "vidrift:ui-visible" ||
@@ -5248,11 +5061,19 @@ var app = {
         let evType = rawEv.toString().toLowerCase();
         if (d.completed === true) evType = "completed";
         if (evType === "episodes-open") return;
+        const validTs =
+          d.timestamp !== undefined &&
+          d.timestamp !== null &&
+          !isNaN(Number(d.timestamp)) &&
+          Number(d.timestamp) >= 0 &&
+          Number(d.timestamp) < 1e9
+            ? d.timestamp
+            : undefined;
         let rawProg =
           d.currentTime ??
           d.player_progress ??
           d.time ??
-          d.timestamp ??
+          validTs ??
           d.position ??
           d.current ??
           d.watched ??
@@ -5424,7 +5245,12 @@ var app = {
         )
           triggerNext = true;
       }
-      if (triggerNext && isTvWatch && this.watchState.epCount > 0) {
+      if (
+        triggerNext &&
+        this.autoNextEnabled !== false &&
+        isTvWatch &&
+        this.watchState.epCount > 0
+      ) {
         const now = Date.now();
         if (now - (this.lastAutoNextTime || 0) < 5000) {
           return;
@@ -5460,12 +5286,12 @@ var app = {
       "mousemove",
       "mousedown",
       "keydown",
+      "scroll",
+      "resize",
+      "orientationchange",
     ].forEach((evt) => {
       window.addEventListener(evt, trigger, { passive: true });
     });
-    window.addEventListener("scroll", trigger, { passive: true });
-    window.addEventListener("resize", trigger, { passive: true });
-    window.addEventListener("orientationchange", trigger, { passive: true });
   },
   collapseSideNav: function () {
     const nav = document.querySelector(".glass-nav");

@@ -126,6 +126,24 @@ const PAUSE_BTN_SVG = (w = 18, h = w) =>
     w,
     h,
   );
+const PLUS_BTN_SVG = (w = 18, h = w) =>
+  svgBoxBtn(
+    '<line x1="12" y1="8" x2="12" y2="16" stroke-width="2.4"/><line x1="8" y1="12" x2="16" y2="12" stroke-width="2.4"/>',
+    w,
+    h,
+  );
+const CHECK_BTN_SVG = (w = 18, h = w) =>
+  svgBoxBtn(
+    '<polyline points="16.5 9 10.5 15 7.5 12" stroke-width="2.4"/>',
+    w,
+    h,
+  );
+const STAR_BTN_SVG = (w = 18, h = w) =>
+  svgBoxBtn(
+    '<polygon points="12 7.5 13.39 10.31 16.5 10.76 14.25 12.95 14.78 16.05 12 14.59 9.22 16.05 9.75 12.95 7.5 10.76 10.61 10.31" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>',
+    w,
+    h,
+  );
 const ANIME_BTN_SVG = (w = 18, h = w) =>
   svgBoxBtn(
     '<path d="M7.5 7.5h9l-3.1 4.3M11.7 10c0 3.4-1.25 5.3-3.4 6.5"/>',
@@ -142,7 +160,7 @@ const GALLERY_BTN_SVG = (w = 18, h = w) =>
   svgBoxBtn('<rect width="8" height="8" x="8" y="8" rx="1"/>', w, h);
 const INFO_BTN_SVG = (w = 18, h = w) =>
   svgBoxBtn(
-    '<circle cx="12" cy="7.5" r="1.25" fill="currentColor" stroke="none"/><path d="M12 10v7"/>',
+    '<circle cx="12" cy="7.8" r="1.35" fill="currentColor" stroke="none" /><path d="M12 11.2v5" />',
     w,
     h,
   );
@@ -266,11 +284,11 @@ const CAST_PLACEHOLDER_SVG =
     "",
   ) +
   "</div>";
-const SWITCH_TITLES_SVG = svgStroke(
-  '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
-  18,
-  18,
-);
+const CLOCK_PATH =
+  '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>';
+const EDIT_PATH =
+  '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>';
+const SWITCH_TITLES_SVG = svgStroke(CLOCK_PATH, 18, 18);
 const SWITCH_BROWSING_SVG = svgStroke(
   '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
   18,
@@ -289,49 +307,29 @@ const DOWNLOAD_SVG = (w = 18, h = w) =>
     h,
   );
 const OPTIONS_ITEMS_DATA = [
-  [
-    "history",
-    "History",
-    "",
-    '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
-    "currentColor",
-  ],
+  ["history", "History", CLOCK_PATH],
   [
     "blocklist",
     "Blocklist",
-    "",
     '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
-    "currentColor",
   ],
-  [
-    "customize",
-    "Customize",
-    "",
-    '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
-    "currentColor",
-  ],
+  ["customize", "Customize", EDIT_PATH],
   [
     "storage",
     "Data & Storage",
-    "",
     '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 10c0 1.66 4.03 3 9 3s9-1.34 9-3"/><path d="M3 15c0 1.66 4.03 3 9 3s9-1.34 9-3"/>',
-    "currentColor",
   ],
   [
     "github",
     "GitHub Page",
-    "",
     '<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/>',
-    "currentColor",
     "0 0 16 16",
     true,
   ],
   [
     "about",
     "Disclaimer",
-    "",
     '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
-    "currentColor",
   ],
 ];
 const STATIC_ICONS = {
@@ -376,26 +374,10 @@ const STATIC_ICONS = {
     2.5,
     'style="display:block;"',
   ),
-  "edit-sm": svgStroke(
-    '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
-    15,
-  ),
-  "edit-hub": svgStroke(
-    '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
-    24,
-  ),
-  "plus-sm": svgStroke(
-    '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
-    15,
-    15,
-    2.5,
-  ),
-  "plus-md": svgStroke(
-    '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
-    18,
-    18,
-    2.5,
-  ),
+  "edit-sm": svgStroke(EDIT_PATH, 15),
+  "edit-hub": svgStroke(EDIT_PATH, 24),
+  "plus-sm": PLUS_SVG(15, 15, 2.5),
+  "plus-md": PLUS_SVG(18, 18, 2.5),
   "star-hub": STAR_SVG(28, 28),
   trailer: YT_SVG(20, 20),
   watched: EYE_SVG(20, 20, true),
@@ -436,52 +418,57 @@ if (typeof window !== "undefined") {
       if (STATIC_ICONS[k]) el.insertAdjacentHTML("afterbegin", STATIC_ICONS[k]);
     });
   };
-  window.svgStroke = svgStroke;
-  window.svgFill = svgFill;
-  window.STAR_SVG = STAR_SVG;
-  window.CHECK_SVG = CHECK_SVG;
-  window.PLUS_SVG = PLUS_SVG;
-  window.TRASH_SVG = TRASH_SVG;
-  window.GRID_VIEW_SVG = GRID_VIEW_SVG;
-  window.LIST_VIEW_SVG = LIST_VIEW_SVG;
-  window.PICTURE_SVG = PICTURE_SVG;
-  window.COMPANY_SVG = COMPANY_SVG;
-  window.EYE_SVG = EYE_SVG;
-  window.TRI_ARROW_SVG = TRI_ARROW_SVG;
-  window.YT_SVG = YT_SVG;
-  window.DOTS_HTML = DOTS_HTML;
-  window.PLAY_BTN_SVG = PLAY_BTN_SVG;
-  window.PAUSE_BTN_SVG = PAUSE_BTN_SVG;
-  window.ANIME_BTN_SVG = ANIME_BTN_SVG;
-  window.EXPLORE_SEARCH_SVG = EXPLORE_SEARCH_SVG;
-  window.GALLERY_BTN_SVG = GALLERY_BTN_SVG;
-  window.INFO_BTN_SVG = INFO_BTN_SVG;
-  window.EXPAND_LEFT_SVG = EXPAND_LEFT_SVG;
-  window.EXPAND_RIGHT_SVG = EXPAND_RIGHT_SVG;
-  window.EXPAND_DOWN_SVG = EXPAND_DOWN_SVG;
-  window.EXPAND_UP_SVG = EXPAND_UP_SVG;
-  window.POPOVER_CHECK_SVG = POPOVER_CHECK_SVG;
-  window.FILTER_BTN_SVG = FILTER_BTN_SVG;
-  window.LUCKY_DICE_SVG = LUCKY_DICE_SVG;
-  window.SORT_DESC_SVG = SORT_DESC_SVG;
-  window.SORT_ASC_SVG = SORT_ASC_SVG;
-  window.TV_CARD_SVG = TV_CARD_SVG;
-  window.MOVIE_CARD_SVG = MOVIE_CARD_SVG;
-  window.W_BACK_SVG = W_BACK_SVG;
-  window.W_REFRESH_SVG = W_REFRESH_SVG;
-  window.W_MENU_SVG = W_MENU_SVG;
-  window.W_GEAR_SVG = W_GEAR_SVG;
-  window.W_PREV_SVG = W_PREV_SVG;
-  window.W_NEXT_SVG = W_NEXT_SVG;
-  window.W_FS_SVG = W_FS_SVG;
-  window.ARROW_LEFT_SVG = ARROW_LEFT_SVG;
-  window.ARROW_RIGHT_SVG = ARROW_RIGHT_SVG;
-  window.SCROLL_ARROW_LEFT_SVG = SCROLL_ARROW_LEFT_SVG;
-  window.SCROLL_ARROW_RIGHT_SVG = SCROLL_ARROW_RIGHT_SVG;
-  window.CAST_PLACEHOLDER_SVG = CAST_PLACEHOLDER_SVG;
-  window.SWITCH_TITLES_SVG = SWITCH_TITLES_SVG;
-  window.UPLOAD_SVG = UPLOAD_SVG;
-  window.DOWNLOAD_SVG = DOWNLOAD_SVG;
-  window.OPTIONS_ITEMS_DATA = OPTIONS_ITEMS_DATA;
-  window.STATIC_ICONS = STATIC_ICONS;
+  Object.assign(window, {
+    svgStroke,
+    svgFill,
+    STAR_SVG,
+    CHECK_SVG,
+    PLUS_SVG,
+    TRASH_SVG,
+    GRID_VIEW_SVG,
+    LIST_VIEW_SVG,
+    PICTURE_SVG,
+    COMPANY_SVG,
+    EYE_SVG,
+    TRI_ARROW_SVG,
+    YT_SVG,
+    DOTS_HTML,
+    PLAY_BTN_SVG,
+    PAUSE_BTN_SVG,
+    PLUS_BTN_SVG,
+    CHECK_BTN_SVG,
+    STAR_BTN_SVG,
+    ANIME_BTN_SVG,
+    EXPLORE_SEARCH_SVG,
+    GALLERY_BTN_SVG,
+    INFO_BTN_SVG,
+    EXPAND_LEFT_SVG,
+    EXPAND_RIGHT_SVG,
+    EXPAND_DOWN_SVG,
+    EXPAND_UP_SVG,
+    POPOVER_CHECK_SVG,
+    FILTER_BTN_SVG,
+    LUCKY_DICE_SVG,
+    SORT_DESC_SVG,
+    SORT_ASC_SVG,
+    TV_CARD_SVG,
+    MOVIE_CARD_SVG,
+    W_BACK_SVG,
+    W_REFRESH_SVG,
+    W_MENU_SVG,
+    W_GEAR_SVG,
+    W_PREV_SVG,
+    W_NEXT_SVG,
+    W_FS_SVG,
+    ARROW_LEFT_SVG,
+    ARROW_RIGHT_SVG,
+    SCROLL_ARROW_LEFT_SVG,
+    SCROLL_ARROW_RIGHT_SVG,
+    CAST_PLACEHOLDER_SVG,
+    SWITCH_TITLES_SVG,
+    UPLOAD_SVG,
+    DOWNLOAD_SVG,
+    OPTIONS_ITEMS_DATA,
+    STATIC_ICONS,
+  });
 }

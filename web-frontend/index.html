@@ -21,9 +21,9 @@
       content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:; frame-src 'self' https:;"
     />
     <title>Site Name</title>
-    <link rel="stylesheet" type="text/css" href="sample.css" />
-    <link rel="stylesheet" type="text/css" href="scale.css" />
-    <link rel="stylesheet" type="text/css" href="section.css" />
+    <link rel="stylesheet" href="sample.css" />
+    <link rel="stylesheet" href="scale.css" />
+    <link rel="stylesheet" href="section.css" />
     <script>
       (function () {
         try {
@@ -37,13 +37,24 @@
     </script>
   </head>
   <body>
+    <h1
+      style="
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+      "
+    >
+      Sarkoun - Personalized Media Indexer and Catalog
+    </h1>
     <div id="page-reload-overlay">
       <div class="dots-loader">
         <span class="dot"></span><span class="dot"></span
         ><span class="dot"></span>
       </div>
     </div>
-    <div id="top-loader"></div>
     <nav class="glass-nav">
       <button
         class="back-btn nav-back-hidden"
@@ -52,7 +63,7 @@
         onclick="app.goBack()"
       ></button>
       <button
-        class="nav-btn active"
+        class="nav-btn"
         data-icon="home"
         onclick="app.navigate('home')"
       ></button>
@@ -152,8 +163,29 @@
           <div class="hero-content">
             <div class="hero-title" id="hero-title"></div>
             <div class="hero-meta" id="hero-meta"></div>
-            <div class="hero-cast" id="hero-cast"></div>
             <div class="hero-desc" id="hero-desc"></div>
+          </div>
+          <div class="hero-action-pill" id="hero-actions">
+            <button
+              type="button"
+              class="hero-action-btn"
+              id="hero-play-btn"
+              title="Play"
+            ></button>
+            <span class="hero-action-divider" id="hero-play-divider"></span>
+            <button
+              type="button"
+              class="hero-action-btn"
+              id="hero-bookmark-btn"
+              title="My List"
+            ></button>
+            <span class="hero-action-divider"></span>
+            <button
+              type="button"
+              class="hero-action-btn"
+              id="hero-info-btn"
+              title="Info"
+            ></button>
           </div>
           <div class="hero-bottom-bar" id="hero-bottom-bar">
             <div class="hero-indicators" id="hero-indicators"></div>
@@ -333,7 +365,7 @@
             <div
               class="year-sort-wrap search-year-sort-wrap"
               id="search-year-sort-wrap"
-              style="display: none; flex-shrink: 0"
+              style="display: none"
             >
               <div class="year-sort-btn" id="search-year-sort-btn">
                 <button
@@ -554,29 +586,97 @@
             </div>
           </div>
           <div id="mylist-hub" class="mylist-hub-grid">
+            <svg
+              width="0"
+              height="0"
+              aria-hidden="true"
+              style="
+                position: absolute;
+                width: 0;
+                height: 0;
+                overflow: hidden;
+                pointer-events: none;
+              "
+            >
+              <defs>
+                <clipPath
+                  id="mylist-folder-clip-path"
+                  clipPathUnits="objectBoundingBox"
+                >
+                  <path
+                    d="M 0.0031 0.9183 L 0.0031 0.0817 Q 0.0031 0.0048 0.0531 0.0048 L 0.275 0.0048 C 0.3188 0.0048 0.3375 0.1394 0.3875 0.1394 L 0.9469 0.1394 Q 0.9969 0.1394 0.9969 0.2163 L 0.9969 0.9183 Q 0.9969 0.9952 0.9469 0.9952 L 0.0531 0.9952 Q 0.0031 0.9952 0.0031 0.9183 Z"
+                  />
+                </clipPath>
+                <g
+                  id="mylist-folder-paths"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1"
+                >
+                  <path
+                    d="M 1 191 L 1 17 Q 1 1 17 1 L 88 1 C 102 1 108 29 124 29 L 303 29 Q 319 29 319 45 L 319 191 Q 319 207 303 207 L 17 207 Q 1 207 1 191 Z"
+                    vector-effect="non-scaling-stroke"
+                  />
+                  <path
+                    d="M 1 29 L 124 29"
+                    vector-effect="non-scaling-stroke"
+                  />
+                </g>
+              </defs>
+            </svg>
             <div
               class="mylist-hub-card"
               id="hub-card-bookmark"
               onclick="app.openMyListSub('bookmark')"
             >
-              <div class="mylist-card-collage" id="hub-collage-bookmark"></div>
-              <div class="mylist-card-overlay"></div>
-              <div class="mylist-card-content">
-                <div class="mylist-card-icon" data-icon="star-hub"></div>
-                <div class="mylist-card-title">Bookmark</div>
+              <div class="mylist-folder-shape">
+                <div class="mylist-folder-body">
+                  <div
+                    class="mylist-card-collage"
+                    id="hub-collage-bookmark"
+                  ></div>
+                  <div class="mylist-card-overlay"></div>
+                  <div class="mylist-card-content">
+                    <div class="mylist-card-icon" data-icon="star-hub"></div>
+                    <div class="mylist-card-title">Bookmark</div>
+                  </div>
+                </div>
               </div>
+              <svg
+                class="mylist-folder-svg"
+                viewBox="0 0 320 208"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <use href="#mylist-folder-paths" />
+              </svg>
             </div>
             <div
               class="mylist-hub-card"
               id="hub-card-custom"
               onclick="app.openMyListSub('custom_hub')"
             >
-              <div class="mylist-card-collage" id="hub-collage-custom"></div>
-              <div class="mylist-card-overlay"></div>
-              <div class="mylist-card-content">
-                <div class="mylist-card-icon" data-icon="edit-hub"></div>
-                <div class="mylist-card-title">Custom List</div>
+              <div class="mylist-folder-shape">
+                <div class="mylist-folder-body">
+                  <div
+                    class="mylist-card-collage"
+                    id="hub-collage-custom"
+                  ></div>
+                  <div class="mylist-card-overlay"></div>
+                  <div class="mylist-card-content">
+                    <div class="mylist-card-icon" data-icon="edit-hub"></div>
+                    <div class="mylist-card-title">Custom List</div>
+                  </div>
+                </div>
               </div>
+              <svg
+                class="mylist-folder-svg"
+                viewBox="0 0 320 208"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <use href="#mylist-folder-paths" />
+              </svg>
             </div>
           </div>
           <div id="mylist-custom-hub" style="display: none">
@@ -659,23 +759,9 @@
         <div class="content-section view-padded">
           <div class="section-header view-header-row">
             <div class="view-header-col">
-              <div
-                style="
-                  display: flex;
-                  align-items: center;
-                  justify-content: space-between;
-                  width: 100%;
-                  gap: 12px;
-                "
-              >
-                <div
-                  style="display: inline-flex; align-items: baseline; gap: 8px"
-                >
-                  <h2 class="view-title" id="markedaswatched-view-title">
-                    Watched
-                  </h2>
-                </div>
-              </div>
+              <h2 class="view-title" id="markedaswatched-view-title">
+                Watched
+              </h2>
               <button
                 id="clear-markedaswatched-btn"
                 class="btn-clear-action"
@@ -725,132 +811,149 @@
       </div>
       <div id="view-blocklist" class="view">
         <div class="content-section view-padded">
-          <h2 class="view-title" style="margin-bottom: 15px">Blocklist</h2>
-          <div
-            style="
-              margin-bottom: 25px;
-              width: 100%;
-              box-sizing: border-box;
-              background: #ffffff0d;
-              border: 1px solid var(--glass-border);
-              border-radius: 8px;
-              padding: 12px 16px;
-              font-size: 0.85rem;
-              color: var(--text-muted);
-              line-height: 1.45;
-            "
-          >
-            Blocking specific show or movie, filtering by a single category or
-            multiple categories, or combining criteria into custom rules!
+          <div class="section-header view-header-row">
+            <div class="view-header-col">
+              <div class="blocklist-header-title-wrap">
+                <h2 class="view-title">Blocklist</h2>
+                <div class="blocklist-subtitle-row">
+                  <div class="blocklist-subtitle">
+                    Block specific titles or create custom category rules.
+                  </div>
+                  <button
+                    id="clear-blocklist-btn"
+                    class="btn-clear-action"
+                    onclick="app.showCustomPrompt('blocklist')"
+                    title="Clear Blocklist"
+                    style="display: none"
+                  ></button>
+                </div>
+              </div>
+            </div>
           </div>
-          <div style="margin-bottom: 25px; max-width: 500px">
-            <div style="display: flex; gap: 10px">
+          <div class="blocklist-toolbar">
+            <button
+              type="button"
+              id="btn-block-title-search"
+              class="btn-primary blocklist-toolbar-btn"
+              onclick="app.toggleBlockTitleSearch()"
+            >
+              Block by Titles
+            </button>
+            <div
+              class="explore-entity-search-wrap blocklist-entity-search-wrap"
+              id="block-title-search-wrap"
+              style="display: none"
+            >
               <button
+                type="button"
                 id="block-clear-btn"
-                class="btn-primary"
-                style="
-                  display: none;
-                  border-radius: 8px;
-                  padding: 0 15px;
-                  font-size: 1.3rem;
-                  line-height: 1;
-                "
-                onclick="app.clearSearch('block')"
+                class="explore-entity-search-close"
+                onclick="app.closeBlockTitleSearch()"
+                title="Close"
               >
                 &times;
               </button>
               <input
                 type="text"
-                class="block-search-input"
+                class="explore-entity-search-input"
                 id="block-search-input"
-                placeholder="Search show or movie to block..."
+                placeholder="Search titles to block..."
                 autocomplete="off"
-                style="
-                  border-radius: 8px;
-                  padding: 12px 15px;
-                  font-size: 0.9rem;
+                oninput="app.onBlockSearchInput(this.value)"
+                onkeydown="
+                  if (event.key === 'Enter') app.triggerBlockSearch();
+                  else if (event.key === 'Escape') app.closeBlockTitleSearch();
                 "
-                oninput="
-                  app.toggleClearBtn('block-search-input', 'block-clear-btn');
-                  if (this.value.trim() === '') {
-                    const s = app.$g('block-search-section');
-                    if (s) s.style.display = 'none';
-                  }
-                "
-                onkeyup="if (event.key === 'Enter') app.triggerBlockSearch();"
               />
-              <button
-                class="btn-primary"
-                onclick="app.triggerBlockSearch()"
-                style="border-radius: 8px; padding: 0 25px; white-space: nowrap"
-              >
-                Search
-              </button>
             </div>
-          </div>
-          <div style="margin-bottom: 35px">
             <button
-              class="btn-primary"
+              type="button"
+              id="btn-toggle-cat-block"
+              class="btn-primary blocklist-cat-toggle-btn"
               onclick="app.toggleCatBlockMenu()"
-              style="border-radius: 5px; padding: 8px 20px"
             >
               Block by Categories
             </button>
+            <div id="blocklist-io-actions" class="list-io-actions">
+              <button
+                type="button"
+                id="btn-blocklist-import"
+                class="btn-primary btn-list-io"
+                data-icon="upload"
+                onclick="app.triggerListImport('blocklist')"
+                title="Import Blocklist"
+              ></button>
+              <button
+                type="button"
+                id="btn-blocklist-export"
+                class="btn-primary btn-list-io"
+                data-icon="download"
+                onclick="app.exportBlocklist()"
+                title="Export Blocklist"
+              ></button>
+            </div>
+          </div>
+          <div
+            id="cat-block-menu"
+            class="blocklist-cat-menu"
+            style="display: none"
+          >
             <div
-              id="cat-block-menu"
-              style="
-                display: none;
-                margin-top: 15px;
-                background: rgba(255, 255, 255, 0.05);
-                padding: 15px;
-                border-radius: 8px;
-                border: 1px solid var(--glass-border);
-              "
-            >
-              <div
-                class="filter-bar"
-                id="block-filter-bar"
-                style="margin-bottom: 0"
-              ></div>
-              <div style="display: flex; gap: 10px; margin-top: 14px">
-                <button
-                  class="btn-primary"
-                  onclick="app.addCatBlock()"
-                  style="border-radius: 5px; padding: 8px 20px"
-                >
-                  Save
-                </button>
-                <button
-                  class="btn-primary"
-                  onclick="app.toggleCatBlockMenu()"
-                  style="border-radius: 5px; padding: 8px 20px"
-                >
-                  Close
-                </button>
-              </div>
+              class="filter-bar"
+              id="block-filter-bar"
+              style="margin-bottom: 0"
+            ></div>
+            <div class="blocklist-cat-actions">
+              <button
+                type="button"
+                class="btn-primary blocklist-save-btn"
+                onclick="app.addCatBlock()"
+              >
+                Save Rule
+              </button>
+              <button
+                type="button"
+                class="btn-primary blocklist-cancel-btn"
+                onclick="app.toggleCatBlockMenu()"
+              >
+                Close
+              </button>
             </div>
           </div>
           <div
             id="block-search-section"
-            style="display: none; margin-bottom: 35px"
+            class="blocklist-section"
+            style="display: none"
           >
-            <h3 class="view-subtitle">Search Results</h3>
+            <div class="blocklist-section-header">
+              <h3 class="blocklist-section-title">Search Results</h3>
+            </div>
             <div class="grid-container" id="block-search-grid"></div>
           </div>
-          <h3 class="view-subtitle">Blocked Categories</h3>
-          <div
-            id="cat-blocklist-container"
-            style="
-              display: grid;
-              grid-template-columns: repeat(auto-fit, minmax(220px, 320px));
-              gap: 20px;
-              justify-content: center;
-              margin-bottom: 35px;
-              width: 100%;
-            "
-          ></div>
-          <h3 class="view-subtitle">Blocked Shows and Movies</h3>
-          <div class="grid-container" id="blocklist-container"></div>
+          <div class="blocklist-section">
+            <div class="blocklist-section-header">
+              <h3 class="blocklist-section-title">Blocked Categories</h3>
+              <span
+                id="block-cat-count"
+                class="blocklist-count-badge"
+                style="display: none"
+                >0</span
+              >
+            </div>
+            <div id="cat-blocklist-container" class="blocklist-cat-chips"></div>
+          </div>
+          <div class="blocklist-section">
+            <div class="blocklist-section-header">
+              <h3 class="blocklist-section-title">Blocked Titles</h3>
+              <span
+                id="block-title-count"
+                class="blocklist-count-badge"
+                style="display: none"
+                >0</span
+              >
+            </div>
+            <div class="grid-container" id="blocklist-container"></div>
+          </div>
         </div>
       </div>
       <div id="view-showinfo" class="view">
@@ -1004,14 +1107,7 @@
         <div
           id="si-lower-loader"
           class="dots-loader"
-          style="
-            display: none;
-            width: 100%;
-            min-height: 220px;
-            padding: 60px 0;
-            align-items: center;
-            justify-content: center;
-          "
+          style="display: none; min-height: 220px; padding: 60px 0"
         >
           <span class="dot"></span><span class="dot"></span
           ><span class="dot"></span>
@@ -1189,9 +1285,6 @@
                   id="person-role-select-wrap"
                   style="display: none"
                 >
-                  <span class="person-titles-heading person-role-label"
-                    >Department :</span
-                  >
                   <select
                     class="person-role-select"
                     id="person-role-select"
@@ -1203,71 +1296,6 @@
                   id="person-titles-heading"
                   style="display: none; margin: 0"
                 ></h3>
-              </div>
-              <div
-                class="catalog-header-actions"
-                id="person-header-actions"
-                style="
-                  display: none;
-                  align-items: center;
-                  gap: 10px;
-                  flex-shrink: 0;
-                "
-              >
-                <div
-                  class="catalog-type-filter-bar"
-                  id="person-filter-bar"
-                  style="display: none"
-                >
-                  <button
-                    type="button"
-                    class="catalog-type-filter-btn active"
-                    id="pfb-all"
-                    onclick="app.setPersonTypeFilter('all')"
-                  >
-                    All
-                  </button>
-                  <button
-                    type="button"
-                    class="catalog-type-filter-btn"
-                    id="pfb-movie"
-                    onclick="app.setPersonTypeFilter('movie')"
-                  >
-                    Movies
-                  </button>
-                  <button
-                    type="button"
-                    class="catalog-type-filter-btn"
-                    id="pfb-tv"
-                    onclick="app.setPersonTypeFilter('tv')"
-                  >
-                    Shows
-                  </button>
-                </div>
-                <div
-                  class="year-sort-wrap person-year-sort-wrap"
-                  id="person-year-sort-wrap"
-                  style="flex-shrink: 0"
-                >
-                  <div class="year-sort-btn" id="person-year-sort-btn">
-                    <button
-                      type="button"
-                      class="year-sort-half year-sort-desc active"
-                      id="person-year-sort-desc-btn"
-                      data-icon="sort-desc"
-                      onclick="app.setPersonYearSort('desc')"
-                      title="Newest Year First"
-                    ></button>
-                    <button
-                      type="button"
-                      class="year-sort-half year-sort-asc"
-                      id="person-year-sort-asc-btn"
-                      data-icon="sort-asc"
-                      onclick="app.setPersonYearSort('asc')"
-                      title="Oldest Year First"
-                    ></button>
-                  </div>
-                </div>
               </div>
             </div>
             <div
@@ -1335,71 +1363,7 @@
               style="margin-top: 28px; margin-bottom: 14px"
             >
               <div class="view-header-col">
-                <h2 class="view-title" id="source-titles-heading">Titles</h2>
-              </div>
-              <div
-                class="catalog-header-actions"
-                style="
-                  display: flex;
-                  align-items: center;
-                  gap: 10px;
-                  flex-shrink: 0;
-                "
-              >
-                <div
-                  class="catalog-type-filter-bar"
-                  id="source-filter-bar"
-                  style="display: none"
-                >
-                  <button
-                    type="button"
-                    class="catalog-type-filter-btn active"
-                    id="srcfb-all"
-                    onclick="app.setSourceTypeFilter('all')"
-                  >
-                    All
-                  </button>
-                  <button
-                    type="button"
-                    class="catalog-type-filter-btn"
-                    id="srcfb-movie"
-                    onclick="app.setSourceTypeFilter('movie')"
-                  >
-                    Movies
-                  </button>
-                  <button
-                    type="button"
-                    class="catalog-type-filter-btn"
-                    id="srcfb-tv"
-                    onclick="app.setSourceTypeFilter('tv')"
-                  >
-                    Shows
-                  </button>
-                </div>
-                <div
-                  class="year-sort-wrap"
-                  id="source-year-sort-wrap"
-                  style="flex-shrink: 0"
-                >
-                  <div class="year-sort-btn" id="source-year-sort-btn">
-                    <button
-                      type="button"
-                      class="year-sort-half year-sort-desc active"
-                      id="source-year-sort-desc-btn"
-                      data-icon="sort-desc"
-                      onclick="app.setSourceYearSort('desc')"
-                      title="Newest Year First"
-                    ></button>
-                    <button
-                      type="button"
-                      class="year-sort-half year-sort-asc"
-                      id="source-year-sort-asc-btn"
-                      data-icon="sort-asc"
-                      onclick="app.setSourceYearSort('asc')"
-                      title="Oldest Year First"
-                    ></button>
-                  </div>
-                </div>
+                <h2 class="title-heading" id="source-titles-heading">Titles</h2>
               </div>
             </div>
             <div
@@ -1415,36 +1379,12 @@
         <div class="watch-header">
           <div class="watch-title" id="w-title"></div>
         </div>
-        <div id="player-tooltip" class="player-tooltip">
-          <div class="tooltip-title">Instructions</div>
-          <div class="tooltip-desc">
-            <b
-              >Refresh button — Reload the player to reset or restore
-              playback.<br /><br />
-              Menu button — Switch seasons or episodes anytime.<br /><br />
-              Gear button — Switch player sources if playback fails to start.<br /><br />
-              Fullscreen button — Enter or exit fullscreen mode.<br /><br />
-            </b>
-          </div>
-          <div class="tooltip-actions">
-            <button class="tooltip-btn" onclick="app.closeTooltip(false)">
-              Close
-            </button>
-            <button
-              class="tooltip-btn highlight"
-              onclick="app.closeTooltip(true)"
-            >
-              Don't Show Again
-            </button>
-          </div>
-        </div>
         <div id="global-player-container">
           <div class="fs-interaction-catcher"></div>
           <div class="watch-controls-bar" id="w-controls-bar"></div>
           <div class="iframe-container">
             <iframe
               id="main-iframe"
-              class="w-full h-full border-none"
               src=""
               frameborder="0"
               scrolling="no"
@@ -1457,7 +1397,6 @@
                 gyroscope;
               "
               allowtransparency="true"
-              style="background-color: #000000"
             ></iframe>
             <button
               type="button"

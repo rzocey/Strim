@@ -54,10 +54,40 @@ Object.assign(app, {
     }
     return false;
   },
+  isAnimeOvaOrSpecial(it) {
+    if (!it) return false;
+    const idStr = it.id
+      ? String(it.id).startsWith("ani_")
+        ? String(it.id)
+        : "ani_" + it.id
+      : "";
+    const cachedMeta =
+      (idStr && this.animeCache && this.animeCache[idStr]) || {};
+    const fmt =
+      it.format || it.animeFormat || cachedMeta.animeFormat || it.type || "";
+    if (["OVA", "SPECIAL", "Special"].includes(fmt)) return true;
+    if (fmt && fmt !== "TV" && fmt !== "MOVIE") return false;
+    if (!fmt) {
+      const rawQ =
+        it.title?.english ||
+        it.title?.romaji ||
+        it.title?.userPreferred ||
+        it.title ||
+        it.name ||
+        "";
+      const romQ = it.title?.romaji || it.romaji || "";
+      return (
+        /\b(?:ova|special|specials)\b/i.test(rawQ) ||
+        /\b(?:ova|special|specials)\b/i.test(romQ)
+      );
+    }
+    return false;
+  },
   toAniCard(m, isMovie = false) {
     if (!m) return null;
     this.seedAniMediaCache(m);
     const isMovieFmt = isMovie || m.format === "MOVIE";
+    const skipTmdbPoster = this.isAnimeOvaOrSpecial(m);
     const tvType =
       m.format === "OVA"
         ? "OVA"
@@ -87,7 +117,8 @@ Object.assign(app, {
       type: isMovieFmt ? "movie" : tvType,
       animeFormat: m.format || null,
       poster_path:
-        (this.animeCache &&
+        (!skipTmdbPoster &&
+          this.animeCache &&
           this.animeCache["ani_" + m.id] &&
           this.animeCache["ani_" + m.id].tmdbPoster) ||
         this.getAniCover(m.coverImage) ||
@@ -144,10 +175,19 @@ Object.assign(app, {
     };
     const pending = [];
     targets.forEach((it) => {
+      if (this.isAnimeOvaOrSpecial(it)) return;
       const idStr = String(it.id);
       const cached = this.animeCache && this.animeCache[idStr];
       if (cached && cached.tmdbPosterMiss) return;
       if (cached && cached.tmdbPoster) {
+        if (cached.tmdbId) it.tmdbId = cached.tmdbId;
+        if (this.isBlocked(it, it.media_type)) {
+          it._blockedByTmdb = true;
+          document
+            .querySelectorAll(`.poster-card[data-show-id="${idStr}"]`)
+            .forEach((c) => c.remove());
+          return;
+        }
         it.poster_path = cached.tmdbPoster;
         swapCardPoster(idStr, cached.tmdbPoster);
         return;
@@ -179,10 +219,16 @@ Object.assign(app, {
         .replace(/[^a-z0-9]/g, "");
     for (let i = 0; i < pending.length; i += pending.length) {
       const batch = pending;
+      let timedOut = false;
       const raceAll = (arr) =>
         Promise.race([
           Promise.all(arr),
-          new Promise((r) => setTimeout(r, 700)),
+          new Promise((r) =>
+            setTimeout(() => {
+              timedOut = true;
+              r();
+            }, 4000),
+          ),
         ]);
       await raceAll(
         batch.map(async (it) => {
@@ -332,10 +378,19 @@ Object.assign(app, {
             }
             if (match && match.poster_path) {
               it.poster_path = match.poster_path;
+              if (match.id) it.tmdbId = match.id;
               if (!this.animeCache) this.animeCache = {};
               if (!this.animeCache[idStr]) this.animeCache[idStr] = {};
               this.animeCache[idStr].tmdbPoster = match.poster_path;
-              swapCardPoster(idStr, match.poster_path);
+              if (match.id) this.animeCache[idStr].tmdbId = match.id;
+              if (this.isBlocked(match, mType)) {
+                it._blockedByTmdb = true;
+                document
+                  .querySelectorAll(`.poster-card[data-show-id="${idStr}"]`)
+                  .forEach((c) => c.remove());
+              } else if (!timedOut) {
+                swapCardPoster(idStr, match.poster_path);
+              }
               this.persistCache("anime");
             } else {
               if (!this.animeCache) this.animeCache = {};
@@ -349,207 +404,212 @@ Object.assign(app, {
     }
   },
   queueAnimePrewarm(items) {
-    if (!items) return;
-    const arr = Array.isArray(items) ? items : [items];
-    if (!this.animePrewarmQueue) this.animePrewarmQueue = [];
-    if (!this.animePrewarmPending) this.animePrewarmPending = new Set();
-    arr.forEach((it) => {
-      if (!it || !it.id || String(it.id).startsWith("ani_")) return;
-      const type = it.media_type || (it.name ? "tv" : "movie");
-      if (type !== "tv") return;
-      const isAnime =
-        it.isAnime ||
-        it.is_anilist ||
-        (this.isAnimeItem && this.isAnimeItem(it)) ||
-        (it.genre_ids && it.genre_ids.includes(16)) ||
-        (it.genres &&
-          it.genres.some(
-            (g) =>
-              g.id === 16 || (g.name && g.name.toLowerCase() === "animation"),
-          )) ||
-        (it.origin_country && it.origin_country.includes("JP")) ||
-        it.country === "JP";
-      if (!isAnime) return;
-      const idStr = String(it.id);
-      const cS1 =
-        this.animeCache &&
-        (this.animeCache[`${idStr}_s1`] || this.animeCache[idStr]);
-      if (
-        cS1 &&
-        cS1._chainComplete &&
-        Array.isArray(cS1.sequelChain) &&
-        cS1.sequelChain.length > 0
-      )
-        return;
-      if (this.animePrewarmPending.has(idStr)) return;
-      if (this.animePrewarmQueue.length >= 6) return;
-      this.animePrewarmPending.add(idStr);
-      this.animePrewarmQueue.push(it);
-    });
-    this.processAnimePrewarmQueue();
+    return;
   },
   processAnimePrewarmQueue() {
-    if (
-      this.animePrewarmActive ||
-      !this.animePrewarmQueue ||
-      this.animePrewarmQueue.length === 0
-    )
-      return;
-    const it = this.animePrewarmQueue.shift();
-    if (!it || !it.id || String(it.id).startsWith("ani_")) return;
-    this.animePrewarmActive = true;
-    const next = () => {
-      setTimeout(() => {
-        this.animePrewarmActive = false;
-        this.processAnimePrewarmQueue();
-      }, 1200);
-    };
-    const id = it.id;
-    const showCacheKey = `tv_${id}`;
-    const cachedShow =
-      this.getShowDetailsCache(showCacheKey) || this.getShowDetailsCache(id);
-    const showData = cachedShow?.data || cachedShow;
-    if (showData && showData.id) {
-      this.fetchAnimeInfo(showData, 1, false)
-        .then((ai) => {
-          if (ai && ai.sequelChain && ai.sequelChain.length > 0) {
-            const validS = (showData.seasons || []).filter((s) =>
-              this.isSeasonAired(s),
-            );
-            if (validS.length > 1 && ai.sequelChain.length > validS.length) {
-              ai.hybridSeasonList = this.buildHybridSeasonList(
-                validS,
-                ai.sequelChain,
-                showData,
-              );
-            }
-          }
-        })
-        .catch(() => {})
-        .finally(next);
-    } else {
-      this.api(`/tv/${id}`, {
-        append_to_response:
-          "credits,videos,images,release_dates,external_ids,content_ratings,alternative_titles,keywords,watch/providers",
-        include_image_language: "en,null",
-        include_video_language: "en,null",
-      })
-        .then((res) => {
-          if (res && res.id) {
-            if (!this.showDetailsCache) this.showDetailsCache = {};
-            const canonKey = `tv_${res.id}`;
-            const cleanEntry = this.sanitizeShowDetails({
-              data: res,
-              anilistMedia: null,
-              resolvedId: res.id,
-              resolvedType: "tv",
-            });
-            this.showDetailsCache[canonKey] = cleanEntry;
-            if (`tv_${id}` !== canonKey)
-              this.showDetailsCache[`tv_${id}`] = { _ref: canonKey };
-            this.persistCache("show");
-            if (this.isAnimeItem(res)) {
-              return this.fetchAnimeInfo(res, 1, false).then((ai) => {
-                if (ai && ai.sequelChain && ai.sequelChain.length > 0) {
-                  const validS = (res.seasons || []).filter((s) =>
-                    this.isSeasonAired(s),
-                  );
-                  if (
-                    validS.length > 1 &&
-                    ai.sequelChain.length > validS.length
-                  ) {
-                    ai.hybridSeasonList = this.buildHybridSeasonList(
-                      validS,
-                      ai.sequelChain,
-                      res,
-                    );
-                  }
-                }
-              });
-            }
-          }
-        })
-        .catch(() => {})
-        .finally(next);
+    return;
+  },
+  aniRateLimitedUntil: 0,
+  aniConsec429: 0,
+  _aniQueue: [],
+  _aniDraining: false,
+  _aniLastNetAt: 0,
+  _aniLastShowinfoNetAt: 0,
+  jikanCache: {},
+  jikanCooldownUntil: 0,
+  makeAniCacheKey(query, variables = {}) {
+    const cleanQ = (query || "").replace(/\s+/g, " ").trim();
+    let h1 = 2166136261;
+    let h2 = 5381;
+    for (let i = 0; i < cleanQ.length; i++) {
+      const c = cleanQ.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 16777619);
+      h2 = ((h2 << 5) + h2 + c) | 0;
     }
+    const qHash = `ak_${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+    const normV = this.normalizeParams(variables);
+    return normV ? `${qHash}?${normV}` : qHash;
+  },
+  isAniRateLimited() {
+    return Date.now() < (this.aniRateLimitedUntil || 0);
+  },
+  getAniRateLimitRemainingMs() {
+    return Math.max(0, (this.aniRateLimitedUntil || 0) - Date.now());
+  },
+  tripAniRateLimit(retryAfterSec = 0) {
+    this.aniConsec429 = Math.min((this.aniConsec429 || 0) + 1, 4);
+    const steps = [15000, 30000, 45000, 60000];
+    const cd =
+      retryAfterSec > 0
+        ? Math.min(Math.max(retryAfterSec * 1000, 15000), 65000)
+        : steps[this.aniConsec429 - 1];
+    this.aniRateLimitedUntil = Math.max(
+      this.aniRateLimitedUntil || 0,
+      Date.now() + cd,
+    );
+  },
+  enqueueAniNet(fn, priority = "high", isCancelled = null) {
+    return new Promise((resolve) => {
+      if (!this._aniQueue) this._aniQueue = [];
+      const job = { fn, resolve, priority, isCancelled };
+      if (priority === "high") {
+        const idx = this._aniQueue.findIndex((j) => j.priority !== "high");
+        if (idx === -1) this._aniQueue.push(job);
+        else this._aniQueue.splice(idx, 0, job);
+      } else {
+        this._aniQueue.push(job);
+      }
+      this._drainAniQueue();
+    });
+  },
+  async _drainAniQueue() {
+    if (this._aniDraining) return;
+    this._aniDraining = true;
+    try {
+      while (this._aniQueue && this._aniQueue.length > 0) {
+        const item = this._aniQueue.shift();
+        if (
+          (item.isCancelled && item.isCancelled()) ||
+          this.isAniRateLimited()
+        ) {
+          item.resolve(null);
+          continue;
+        }
+        const wait = 900 - (Date.now() - (this._aniLastNetAt || 0));
+        if (wait > 0) {
+          await new Promise((r) => setTimeout(r, wait));
+        }
+        if (
+          (item.isCancelled && item.isCancelled()) ||
+          this.isAniRateLimited()
+        ) {
+          item.resolve(null);
+          continue;
+        }
+        this._aniLastNetAt = Date.now();
+        const res = await item.fn().catch(() => null);
+        item.resolve(res);
+      }
+    } finally {
+      this._aniDraining = false;
+      if (this._aniQueue && this._aniQueue.length > 0) {
+        this._drainAniQueue();
+      }
+    }
+  },
+  async waitShowinfoAniBuffer(reqId) {
+    const now = Date.now();
+    const elapsed = now - (this._aniLastShowinfoNetAt || 0);
+    if (this._aniLastShowinfoNetAt && elapsed < 3000) {
+      const waitMs = Math.max(1200, Math.min(3000 - elapsed, 2500));
+      await new Promise((r) => setTimeout(r, waitMs));
+      if (reqId !== this.siReqId || this.currentView !== "showinfo")
+        return false;
+    }
+    this._aniLastShowinfoNetAt = Date.now();
+    return true;
   },
   isAniCached(query, variables = {}) {
     if (!this.aniCache) return false;
-    const cleanQ = (query || "").replace(/\s+/g, " ").trim();
-    const normV = this.normalizeParams(variables);
-    const cacheKey = normV ? `${cleanQ}?${normV}` : cleanQ;
+    const cacheKey = this.makeAniCacheKey(query, variables);
     return Boolean(
       this.aniCache && this.aniCache[cacheKey] && this.aniCache[cacheKey].data,
     );
   },
-  async aniApi(query, variables = {}, forceRefresh = false) {
+  async aniApi(query, variables = {}, forceRefresh = false, opts = {}) {
     const cleanQ = (query || "").replace(/\s+/g, " ").trim();
-    const normV = this.normalizeParams(variables);
-    const cacheKey = normV ? `${cleanQ}?${normV}` : cleanQ;
+    const cacheKey = this.makeAniCacheKey(cleanQ, variables);
     if (!forceRefresh && this.aniCache) {
       const c = this.lruGet(this.aniCache, cacheKey);
       if (c) {
         const isDynamic =
           cleanQ.includes("TRENDING_DESC") || cleanQ.includes("Page");
         const isStale =
-          isDynamic && c._ts && Date.now() - c._ts > 30 * 60 * 1000;
-        if (isStale && (!this.aniInFlight || !this.aniInFlight[cacheKey])) {
+          isDynamic && c._ts && Date.now() - c._ts > 2 * 60 * 60 * 1000;
+        if (
+          isStale &&
+          !this.isAniRateLimited() &&
+          !(this._aniQueue && this._aniQueue.length > 0) &&
+          (!this.aniInFlight || !this.aniInFlight[cacheKey])
+        ) {
           c._ts = Date.now();
           setTimeout(() => {
-            this.aniApi(query, variables, true).catch(() => {});
-          }, 120);
+            if (!this.isAniRateLimited())
+              this.aniApi(query, variables, true, { priority: "low" }).catch(
+                () => {},
+              );
+          }, 250);
         }
         return c;
       }
     }
-    return this._runInFlight("aniInFlight", cacheKey, async () => {
-      const fetchAni = async () => {
-        let tId = null;
-        const ctrl =
-          typeof AbortController !== "undefined" ? new AbortController() : null;
-        const hasAbortTimeout =
-          typeof AbortSignal !== "undefined" &&
-          typeof AbortSignal.timeout === "function";
-        const sig = hasAbortTimeout
-          ? AbortSignal.timeout(7000)
-          : ctrl
-            ? ctrl.signal
-            : undefined;
-        if (!hasAbortTimeout && ctrl)
-          tId = setTimeout(() => ctrl.abort(), 7000);
-        try {
-          return await fetch(ANILIST_URL, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ query, variables }),
-            ...(sig ? { signal: sig } : {}),
-          });
-        } finally {
-          if (tId) clearTimeout(tId);
-        }
-      };
-      try {
-        const r = await fetchAni();
-        if (r.status === 429) {
-          await new Promise((res) => setTimeout(res, 1500));
-          const retryR = await fetchAni();
-          if (retryR.status === 429) return null;
-          const retryData = await retryR.json();
-          if (retryData && retryData.data) {
-            retryData._ts = Date.now();
-            this.lruSet(this.aniCache, cacheKey, retryData, "ani");
+    if (this.isAniRateLimited()) return null;
+    return this._runInFlight("aniInFlight", cacheKey, () => {
+      if (this.isAniRateLimited()) return Promise.resolve(null);
+      return this.enqueueAniNet(
+        async () => {
+          if (this.isAniRateLimited()) return null;
+          const fetchAni = async () => {
+            let tId = null;
+            let cancelPoll = null;
+            const ctrl =
+              typeof AbortController !== "undefined"
+                ? new AbortController()
+                : null;
+            const sig = ctrl ? ctrl.signal : undefined;
+            if (ctrl) tId = setTimeout(() => ctrl.abort(), 24000);
+            if (opts?.isCancelled && ctrl) {
+              const startAt = Date.now();
+              cancelPoll = setInterval(() => {
+                if (Date.now() - startAt >= 1500 && opts.isCancelled())
+                  ctrl.abort();
+              }, 350);
+            }
+            try {
+              const reqOpts = {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ query, variables }),
+                ...(sig ? { signal: sig } : {}),
+              };
+              return await fetch(ANILIST_URL, reqOpts);
+            } finally {
+              if (tId) clearTimeout(tId);
+              if (cancelPoll) clearInterval(cancelPoll);
+            }
+          };
+          try {
+            const r = await fetchAni();
+            if (!r) return null;
+            if (r.status === 429) {
+              const ra = parseInt(r.headers?.get?.("Retry-After") || "0", 10);
+              this.tripAniRateLimit(isNaN(ra) ? 0 : ra);
+              return null;
+            }
+            if (!r.ok) return null;
+            const data = await r.json();
+            if (data && data.data) {
+              this.aniConsec429 = 0;
+              this.aniRateLimitedUntil = 0;
+              data._ts = Date.now();
+              this.lruSet(this.aniCache, cacheKey, data, "ani");
+            }
+            return data;
+          } catch (e) {
+            const isAbort =
+              e?.name === "AbortError" || e?.name === "TimeoutError";
+            if (
+              !isAbort &&
+              (typeof navigator === "undefined" || navigator.onLine !== false)
+            ) {
+              this.tripAniRateLimit(0);
+            }
+            return null;
           }
-          return retryData;
-        }
-        const data = await r.json();
-        if (data && data.data) {
-          data._ts = Date.now();
-          this.lruSet(this.aniCache, cacheKey, data, "ani");
-        }
-        return data;
-      } catch (e) {
-        return null;
-      }
+        },
+        opts?.priority || "high",
+        opts?.isCancelled || null,
+      );
     });
   },
   resolveAnimeSeason(media) {
@@ -652,7 +712,11 @@ Object.assign(app, {
     );
     return entry;
   },
-  async resolveAniStudioStaffIds(aniStudioIds, aniStaffIds) {
+  async resolveAniStudioStaffIds(
+    aniStudioIds,
+    aniStaffIds,
+    isCancelled = null,
+  ) {
     if (
       (!aniStudioIds || aniStudioIds.length === 0) &&
       (!aniStaffIds || aniStaffIds.length === 0)
@@ -663,15 +727,24 @@ Object.assign(app, {
       const c = this.lruGet(this.animeCache, cacheKey);
       if (c) return c;
     }
+    const aniOpts = isCancelled ? { isCancelled } : {};
+    const aborted = () =>
+      Boolean((isCancelled && isCancelled()) || this.isAniRateLimited());
     const idSets = [];
     if (aniStudioIds && aniStudioIds.length > 0) {
+      if (aborted()) return null;
       let stFields = "";
       for (let p = 1; p <= 8; p++) {
         stFields += ` m${p}: media(page: ${p}, perPage: 25, sort: [POPULARITY_DESC]) { nodes { id title { romaji english userPreferred } relations { edges { relationType node { id format title { romaji english userPreferred } } } } } }`;
       }
       const stGql = `query ($ids: [Int]) { Page(page: 1, perPage: 25) { studios(id_in: $ids) { id${stFields} } } }`;
-      const stRes = await this.aniApi(stGql, { ids: aniStudioIds });
-      if (stRes === null) return null;
+      const stRes = await this.aniApi(
+        stGql,
+        { ids: aniStudioIds },
+        false,
+        aniOpts,
+      );
+      if (stRes === null || aborted()) return null;
       const stSet = new Set();
       let pQueue = [];
       const getBases = (tObj) =>
@@ -712,10 +785,12 @@ Object.assign(app, {
         collectPrequels(allNodes);
       });
       for (let hop = 0; hop < 4 && pQueue.length > 0; hop++) {
+        if (aborted()) return null;
         const batch = [...new Set(pQueue)].slice(0, 50);
         pQueue = [];
         const pGql = `query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids, type: ANIME) { id title { romaji english userPreferred } relations { edges { relationType node { id format title { romaji english userPreferred } } } } } } }`;
-        const pRes = await this.aniApi(pGql, { ids: batch });
+        const pRes = await this.aniApi(pGql, { ids: batch }, false, aniOpts);
+        if (aborted()) return null;
         collectPrequels(pRes?.data?.Page?.media);
       }
       idSets.push(stSet);
@@ -743,6 +818,7 @@ Object.assign(app, {
         const batchCount = 8;
         const maxBatches = 3;
         for (let b = 0; b < maxBatches; b++) {
+          if (aborted()) return null;
           let fields = "";
           if (b === 0)
             fields +=
@@ -752,7 +828,13 @@ Object.assign(app, {
             fields += ` m${p}: characterMedia(page: ${p}, perPage: 25, sort: [POPULARITY_DESC]) { pageInfo { hasNextPage } edges { characterRole node { id } } }`;
           }
           const sfGql = `query ($ids: [Int]) { Page(page: 1, perPage: 25) { staff(id_in: $ids) { id${fields} } } }`;
-          const sfRes = await this.aniApi(sfGql, { ids: missingIds });
+          const sfRes = await this.aniApi(
+            sfGql,
+            { ids: missingIds },
+            false,
+            aniOpts,
+          );
+          if (aborted()) return null;
           if (!sfRes || !sfRes.data) {
             if (b === 0 && sfRes === null) return null;
             break;
@@ -1209,6 +1291,7 @@ Object.assign(app, {
         }
       }
       const queryAniList = async (searchStr, formats, allowLoose = false) => {
+        if (this.isAniRateLimited()) return null;
         try {
           const fmtParam =
             formats && formats.length
@@ -1362,12 +1445,23 @@ Object.assign(app, {
         const preCached =
           this.animeCache?.[`ani_${item.ani_id}`] ||
           this.animeCache?.[String(item.ani_id)];
+        const preHasNoTvSeq =
+          Array.isArray(preCached?.relations?.edges) &&
+          !preCached.relations.edges.some(
+            (e) =>
+              e.relationType === "SEQUEL" &&
+              ["TV", "TV_SHORT", "ONA"].includes(e.node?.format),
+          );
         if (
           preCached &&
-          (preCached.episodes || preCached.episodes === 0) &&
-          Array.isArray(preCached.sequelChain) &&
-          preCached.sequelChain.length > 1 &&
-          Array.isArray(preCached.relations?.edges)
+          (preCached.episodes ||
+            preCached.episodes === 0 ||
+            preCached._chainComplete) &&
+          Array.isArray(preCached.relations?.edges) &&
+          ((Array.isArray(preCached.sequelChain) &&
+            preCached.sequelChain.length > 1) ||
+            preCached._chainComplete ||
+            preHasNoTvSeq)
         ) {
           media = {
             id: preCached.aniId || item.ani_id,
@@ -1390,7 +1484,7 @@ Object.assign(app, {
           };
         }
       }
-      if (!media && sNum <= 1 && item?.ani_id) {
+      if (!media && sNum <= 1 && item?.ani_id && !this.isAniRateLimited()) {
         try {
           const aRes = await this.aniApi(this.ANI_MEDIA_QUERY, {
             id: Number(item.ani_id),
@@ -1398,19 +1492,25 @@ Object.assign(app, {
           if (aRes?.data?.Media) media = aRes.data.Media;
         } catch (e) {}
       }
-      if (!media) {
-        for (const qStr of searchQueries) {
+      if (!media && !this.isAniRateLimited()) {
+        const qPass1 = searchQueries.slice(0, 4);
+        const qPass2 = searchQueries.slice(0, 2);
+        const qPass3 = searchQueries.slice(0, 2);
+        for (const qStr of qPass1) {
+          if (this.isAniRateLimited()) break;
           media = await queryAniList(qStr, targetFormats, false);
           if (media) break;
         }
-        if (!media) {
-          for (const qStr of searchQueries) {
+        if (!media && !this.isAniRateLimited()) {
+          for (const qStr of qPass2) {
+            if (this.isAniRateLimited()) break;
             media = await queryAniList(qStr, null, false);
             if (media) break;
           }
         }
-        if (!media) {
-          for (const qStr of searchQueries) {
+        if (!media && !this.isAniRateLimited()) {
+          for (const qStr of qPass3) {
+            if (this.isAniRateLimited()) break;
             media = await queryAniList(qStr, targetFormats, true);
             if (media) break;
           }
@@ -1418,6 +1518,7 @@ Object.assign(app, {
       }
       let sequelChain = [];
       const studioSet = new Set();
+      let chainAborted = false;
       if (media) {
         aniId = media.id;
         malId = media.idMal || media.id;
@@ -1496,7 +1597,16 @@ Object.assign(app, {
                   item.number_of_episodes ||
                   null
                 : null;
+            let aniNetCalls = 0;
+            const maxChainNet = 6;
+            const canFetchAni = (q, v) =>
+              this.isAniCached(q, v) ||
+              (!this.isAniRateLimited() && aniNetCalls < maxChainNet);
             while (queue.length > 0 && steps < 20) {
+              if (this.isAniRateLimited()) {
+                chainAborted = true;
+                break;
+              }
               const currentChainEps = sequelChain.reduce(
                 (sum, e) =>
                   sum +
@@ -1517,9 +1627,15 @@ Object.assign(app, {
               if (edges.length === 0 && steps === 1) {
                 try {
                   const rQ = `query ($mId: Int) { Media(id: $mId) { id idMal format status episodes startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } } } } } }`;
-                  const rD = await this.aniApi(rQ, { mId: cMed.id });
-                  if (rD?.data?.Media?.relations?.edges)
-                    edges = rD.data.Media.relations.edges;
+                  if (canFetchAni(rQ, { mId: cMed.id })) {
+                    if (!this.isAniCached(rQ, { mId: cMed.id })) aniNetCalls++;
+                    const rD = await this.aniApi(rQ, { mId: cMed.id });
+                    if (rD?.data?.Media?.relations?.edges)
+                      edges = rD.data.Media.relations.edges;
+                  } else if (this.isAniRateLimited()) {
+                    chainAborted = true;
+                    break;
+                  }
                 } catch (e) {}
               }
               const tvSequels = edges.filter(
@@ -1535,6 +1651,10 @@ Object.assign(app, {
                     (b.node?.startDate?.year || 0),
                 );
                 for (const sEdge of tvSequels) {
+                  if (this.isAniRateLimited()) {
+                    chainAborted = true;
+                    break;
+                  }
                   const sNode = sEdge.node;
                   visited.add(sNode.id);
                   if (sNode.status === "CANCELLED") continue;
@@ -1575,24 +1695,31 @@ Object.assign(app, {
                   } else {
                     try {
                       const rQuery = `query ($mId: Int) { Media(id: $mId) { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } } } } } } } } }`;
-                      const rData = await this.aniApi(rQuery, {
-                        mId: sNode.id,
-                      });
-                      const fullNode = rData?.data?.Media;
-                      if (fullNode) {
-                        if (fullNode.episodes)
-                          chainEntry.episodes = fullNode.episodes;
-                        if (fullNode.startDate)
-                          chainEntry.startDate = fullNode.startDate;
-                        if (!chainEntry.poster_path && fullNode.coverImage)
-                          chainEntry.poster_path =
-                            this.getAniCover(fullNode.coverImage) || "";
-                        (fullNode.studios?.nodes || []).forEach((st) => {
-                          if (st?.name && st.isAnimationStudio)
-                            studioSet.add(st.name);
+                      if (canFetchAni(rQuery, { mId: sNode.id })) {
+                        if (!this.isAniCached(rQuery, { mId: sNode.id }))
+                          aniNetCalls++;
+                        const rData = await this.aniApi(rQuery, {
+                          mId: sNode.id,
                         });
-                        queue.push({ node: fullNode, bridgeDepth: 0 });
+                        const fullNode = rData?.data?.Media;
+                        if (fullNode) {
+                          if (fullNode.episodes)
+                            chainEntry.episodes = fullNode.episodes;
+                          if (fullNode.startDate)
+                            chainEntry.startDate = fullNode.startDate;
+                          if (!chainEntry.poster_path && fullNode.coverImage)
+                            chainEntry.poster_path =
+                              this.getAniCover(fullNode.coverImage) || "";
+                          (fullNode.studios?.nodes || []).forEach((st) => {
+                            if (st?.name && st.isAnimationStudio)
+                              studioSet.add(st.name);
+                          });
+                          queue.push({ node: fullNode, bridgeDepth: 0 });
+                        } else {
+                          queue.push({ node: sNode, bridgeDepth: 0 });
+                        }
                       } else {
+                        if (this.isAniRateLimited()) chainAborted = true;
                         queue.push({ node: sNode, bridgeDepth: 0 });
                       }
                     } catch (e) {
@@ -1616,6 +1743,10 @@ Object.assign(app, {
                       (b.node?.startDate?.year || 0),
                   );
                   for (const bEdge of bridgeSequels) {
+                    if (this.isAniRateLimited()) {
+                      chainAborted = true;
+                      break;
+                    }
                     const bNode = bEdge.node;
                     visited.add(bNode.id);
                     if (
@@ -1654,29 +1785,42 @@ Object.assign(app, {
                     }
                     try {
                       const rQuery = `query ($mId: Int) { Media(id: $mId) { id idMal format status episodes startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } } } } } }`;
-                      const rData = await this.aniApi(rQuery, {
-                        mId: bNode.id,
-                      });
-                      const fullB = rData?.data?.Media;
-                      if (fullB) {
-                        if (bEntry) {
-                          if (fullB.idMal) {
-                            bEntry.idMal = fullB.idMal;
-                            bEntry.hasExplicitMal = fullB.idMal !== bEntry.id;
+                      if (canFetchAni(rQuery, { mId: bNode.id })) {
+                        if (!this.isAniCached(rQuery, { mId: bNode.id }))
+                          aniNetCalls++;
+                        const rData = await this.aniApi(rQuery, {
+                          mId: bNode.id,
+                        });
+                        const fullB = rData?.data?.Media;
+                        if (fullB) {
+                          if (bEntry) {
+                            if (fullB.idMal) {
+                              bEntry.idMal = fullB.idMal;
+                              bEntry.hasExplicitMal = fullB.idMal !== bEntry.id;
+                            }
+                            if (fullB.episodes)
+                              bEntry.episodes = fullB.episodes;
+                            if (fullB.startDate)
+                              bEntry.startDate = fullB.startDate;
+                            if (!bEntry.poster_path && fullB.coverImage)
+                              bEntry.poster_path =
+                                this.getAniCover(fullB.coverImage) || "";
                           }
-                          if (fullB.episodes) bEntry.episodes = fullB.episodes;
-                          if (fullB.startDate)
-                            bEntry.startDate = fullB.startDate;
-                          if (!bEntry.poster_path && fullB.coverImage)
-                            bEntry.poster_path =
-                              this.getAniCover(fullB.coverImage) || "";
+                          queue.push({ node: fullB, bridgeDepth: bDepth + 1 });
                         }
-                        queue.push({ node: fullB, bridgeDepth: bDepth + 1 });
+                      } else if (this.isAniRateLimited()) {
+                        chainAborted = true;
+                        break;
                       }
                     } catch (e) {}
                   }
                 }
-                if (queue.length === 0 && sequelChain.length <= 1) {
+                if (
+                  !chainAborted &&
+                  !this.isAniRateLimited() &&
+                  queue.length === 0 &&
+                  sequelChain.length <= 1
+                ) {
                   const altEdges = edges.filter(
                     (e) =>
                       (e.relationType === "ALTERNATIVE" ||
@@ -1691,6 +1835,10 @@ Object.assign(app, {
                       (b.node?.startDate?.year || 0),
                   );
                   for (const aEdge of altEdges) {
+                    if (this.isAniRateLimited()) {
+                      chainAborted = true;
+                      break;
+                    }
                     const aNode = aEdge.node;
                     visited.add(aNode.id);
                     curSeasonNum = parseSeasonNum(aNode.title, curSeasonNum);
@@ -1712,22 +1860,29 @@ Object.assign(app, {
                     sequelChain.push(chainEntry);
                     try {
                       const rQuery = `query ($mId: Int) { Media(id: $mId) { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } } } } } }`;
-                      const rData = await this.aniApi(rQuery, {
-                        mId: aNode.id,
-                      });
-                      const fullNode = rData?.data?.Media;
-                      if (fullNode) {
-                        if (fullNode.episodes)
-                          chainEntry.episodes = fullNode.episodes;
-                        if (fullNode.startDate)
-                          chainEntry.startDate = fullNode.startDate;
-                        if (!chainEntry.poster_path && fullNode.coverImage)
-                          chainEntry.poster_path =
-                            this.getAniCover(fullNode.coverImage) || "";
-                        (fullNode.studios?.nodes || []).forEach((st) => {
-                          if (st?.name && st.isAnimationStudio)
-                            studioSet.add(st.name);
+                      if (canFetchAni(rQuery, { mId: aNode.id })) {
+                        if (!this.isAniCached(rQuery, { mId: aNode.id }))
+                          aniNetCalls++;
+                        const rData = await this.aniApi(rQuery, {
+                          mId: aNode.id,
                         });
+                        const fullNode = rData?.data?.Media;
+                        if (fullNode) {
+                          if (fullNode.episodes)
+                            chainEntry.episodes = fullNode.episodes;
+                          if (fullNode.startDate)
+                            chainEntry.startDate = fullNode.startDate;
+                          if (!chainEntry.poster_path && fullNode.coverImage)
+                            chainEntry.poster_path =
+                              this.getAniCover(fullNode.coverImage) || "";
+                          (fullNode.studios?.nodes || []).forEach((st) => {
+                            if (st?.name && st.isAnimationStudio)
+                              studioSet.add(st.name);
+                          });
+                        }
+                      } else if (this.isAniRateLimited()) {
+                        chainAborted = true;
+                        break;
                       }
                     } catch (e) {}
                   }
@@ -1811,7 +1966,7 @@ Object.assign(app, {
           studios: studiosArr,
           trailer: media?.trailer || null,
           sequelChain: sequelChain,
-          _chainComplete: true,
+          _chainComplete: !chainAborted && !this.isAniRateLimited(),
         };
         const validSeasons = (item.seasons || []).filter((s) =>
           this.isSeasonAired(s),
@@ -1840,7 +1995,7 @@ Object.assign(app, {
   fetchAnimeParentLogo: async function (anilistMedia, fallbackTitle = "") {
     if (!anilistMedia && !fallbackTitle) return null;
     const aniId = anilistMedia?.id || anilistMedia?.ani_id;
-    const cacheKey = aniId ? `ani_${aniId}_parent_logo` : null;
+    const cacheKey = aniId ? `ani_${aniId}_parent_logo_v2` : null;
     if (!this.animeCache) this.animeCache = {};
     if (cacheKey && this.animeCache[cacheKey]) return this.animeCache[cacheKey];
     const cleanAnimeTitle = (s) =>
@@ -1849,17 +2004,33 @@ Object.assign(app, {
           /\s*[:\-–—~]?\s*\((?:tv|tv\s+series|ona|ova|special|specials|web)\)\s*$/i,
           "",
         )
-        .replace(/\s*\b(?:tv|ona|ova)\b\s*$/i, "")
+        .replace(/\s*\b(?:tv|ona|ova|specials?)\b\s*$/gi, "")
+        .replace(
+          /\s*\b(?:season\s*\d+|\d+(?:st|nd|rd|th)\s+season|part\s*\d+|cour\s*\d+)\b.*$/i,
+          "",
+        )
+        .replace(/\s+\d+\s*$/, "")
         .trim();
     const getBase = (s) =>
       cleanAnimeTitle(s)
-        .split(/[:\-–—~]/)[0]
+        .split(/(?:\s*[:–—~]\s*|\s+-\s+)/)[0]
         .replace(
-          /\b(?:season\s*\d+|\d+(?:st|nd|rd|th)\s+season|part\s*\d+|cour\s*\d+|new\s+world|stone\s+wars|eternal\s+summer|dive\s+to\s+the\s+future|thousand\s*year\s*blood\s*war).*$/i,
+          /\b(?:new\s+world|stone\s+wars|eternal\s+summer|dive\s+to\s+the\s+future|thousand\s*year\s*blood\s*war).*$/i,
           "",
         )
         .trim();
+    const norm = (s) =>
+      (s || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]/g, "");
     const candidateQueries = [];
+    const pushQ = (q) => {
+      const t = (q || "").trim();
+      if (t.length >= 3 && !candidateQueries.some((x) => norm(x) === norm(t)))
+        candidateQueries.push(t);
+    };
     const relations = anilistMedia?.relations?.edges || [];
     const parentEdges = relations.filter(
       (e) =>
@@ -1876,13 +2047,10 @@ Object.assign(app, {
     });
     for (const edge of parentEdges) {
       const nt = edge.node?.title;
-      if (nt) {
-        [nt.english, nt.romaji, nt.userPreferred]
-          .filter(Boolean)
-          .forEach((t) => {
-            if (!candidateQueries.includes(t)) candidateQueries.push(t);
-          });
-      }
+      if (nt)
+        [nt.english, nt.romaji, nt.userPreferred].forEach((t) =>
+          pushQ(cleanAnimeTitle(t) || t),
+        );
     }
     const rawTitles = [
       anilistMedia?.title?.english,
@@ -1891,14 +2059,31 @@ Object.assign(app, {
       fallbackTitle,
     ].filter(Boolean);
     for (const rt of rawTitles) {
-      const base = getBase(rt);
-      if (base && base.length >= 2 && !candidateQueries.includes(base))
-        candidateQueries.push(base);
-      const cleaned = cleanAnimeTitle(rt);
-      if (cleaned && cleaned.length >= 2 && !candidateQueries.includes(cleaned))
-        candidateQueries.push(cleaned);
+      pushQ(cleanAnimeTitle(rt));
+      pushQ(getBase(rt));
     }
-    for (const q of candidateQueries) {
+    const pickHit = (hits, q) => {
+      const qN = norm(q);
+      if (!qN || qN.length < 3) return null;
+      const exact = hits.find(
+        (h) =>
+          norm(h.name || h.title) === qN ||
+          norm(h.original_name || h.original_title) === qN,
+      );
+      if (exact) return exact;
+      if (qN.length < 5) return null;
+      return (
+        hits.find((h) => {
+          const hN = norm(h.name || h.title);
+          const hO = norm(h.original_name || h.original_title);
+          return (
+            (hN.length >= 4 && (hN.startsWith(qN) || qN.startsWith(hN))) ||
+            (hO.length >= 4 && (hO.startsWith(qN) || qN.startsWith(hO)))
+          );
+        }) || null
+      );
+    };
+    for (const q of candidateQueries.slice(0, 4)) {
       try {
         let sRes = await this.api(
           "/search/tv",
@@ -1906,18 +2091,23 @@ Object.assign(app, {
           this.getTmdbAnimeKey(),
         );
         let mediaType = "tv";
-        let hits = (sRes?.results || []).filter((h) => this.isAnimeItem(h));
-        if (hits.length === 0) {
+        let hit = pickHit(
+          (sRes?.results || []).filter((h) => this.isAnimeItem(h)),
+          q,
+        );
+        if (!hit) {
           sRes = await this.api(
             "/search/movie",
             { query: q },
             this.getTmdbAnimeKey(),
           );
-          hits = (sRes?.results || []).filter((h) => this.isAnimeItem(h));
+          hit = pickHit(
+            (sRes?.results || []).filter((h) => this.isAnimeItem(h)),
+            q,
+          );
           mediaType = "movie";
         }
-        if (hits.length === 0) continue;
-        const hit = hits[0];
+        if (!hit) continue;
         const imgRes = await this.api(
           `/${mediaType}/${hit.id}/images`,
           { include_image_language: "en,null,ja" },
@@ -2369,10 +2559,20 @@ Object.assign(app, {
     page = 1,
     perPage = 35,
   ) {
+    const isCgi3d = Boolean(f && f.isCgi3d);
+    const isKrOnly = f.countries.length === 1 && f.countries[0] === "KR";
     let aniSort = ["TRENDING_DESC", "POPULARITY_DESC"];
     if (isYearSortActive) {
       aniSort = sortOrder === "asc" ? ["START_DATE"] : ["START_DATE_DESC"];
-    } else if (type === "popular" || type === "airing" || type === "specials") {
+    } else if (type === "top_rated") {
+      aniSort = ["SCORE_DESC"];
+    } else if (
+      type === "popular" ||
+      type === "airing" ||
+      type === "specials" ||
+      type === "revenue" ||
+      ((isCgi3d || isKrOnly) && type === "all")
+    ) {
       aniSort = ["POPULARITY_DESC"];
     } else if (type === "newest") {
       aniSort = ["START_DATE_DESC"];
@@ -2380,9 +2580,11 @@ Object.assign(app, {
     const isMovie = (f.t || this.exploreType) === "movie";
     const formatIn = isMovie
       ? ["MOVIE"]
-      : type === "specials"
-        ? ["SPECIAL", "OVA"]
-        : ["TV", "TV_SHORT", "ONA"];
+      : isCgi3d
+        ? ["TV", "TV_SHORT", "ONA", "OVA", "SPECIAL"]
+        : type === "specials"
+          ? ["SPECIAL", "OVA"]
+          : ["TV", "TV_SHORT", "ONA"];
     const currentYear = new Date().getFullYear();
     const today = new Date();
     const todayInt =
@@ -2403,7 +2605,15 @@ Object.assign(app, {
     }
     if (f.seasonIds.length === 1) gqlVars.season = f.seasonIds[0];
     if (f.genre2Ids.length > 0) gqlVars.genre_in = f.genre2Ids;
-    if (f.aniTagIds.length > 0) gqlVars.tag_in = f.aniTagIds;
+    if (isCgi3d) {
+      gqlVars.tag_in = [...new Set([...(f.aniTagIds || []), "Full CGI"])];
+    } else {
+      if (f.aniTagIds.length > 0) gqlVars.tag_in = f.aniTagIds;
+      gqlVars.tag_not_in =
+        f.countries.length === 1 && f.countries[0] === "KR"
+          ? ["Full CGI", "CGI", "Kids"]
+          : ["Full CGI"];
+    }
     if (f.countries.length === 1 && ["JP", "CN", "KR"].includes(f.countries[0]))
       gqlVars.countryOfOrigin = f.countries[0];
     if (f.years.length === 1) {
@@ -2426,10 +2636,33 @@ Object.assign(app, {
     }
     return { aniSort, gqlVars, formatIn };
   },
+  isKr3dKidsAni: function (m) {
+    if (!m || m.countryOfOrigin !== "KR") return false;
+    const studios = (m.studios?.nodes || [])
+      .map((s) => s && s.name)
+      .filter(Boolean);
+    if (
+      studios.some((n) =>
+        /\b(?:iconix|samg|ocon|rg\s*animation|funnyflux|campfire\s*aniworks|thymos\s*media|tuba\s*n|roi\s*visual|studio\s*gale|synergy\s*media|young\s*toys|choirock|aurora\s*world|sonokong|grafizix|studio\s*w\.?baba|anyzac)\b/i.test(
+          n,
+        ),
+      )
+    )
+      return true;
+    const titles = [
+      m.title?.english,
+      m.title?.romaji,
+      m.title?.userPreferred,
+    ].filter(Boolean);
+    return titles.some((t) =>
+      /\b(?:pororo|tayo|miniforce|watch\s*car|dinoster|bubblegem|telemonster|bastions|bernard|robocar\s*poli|super\s*wings|larva|tobot|carbot|teenieping|metal\s*cardbot|dragon\s*egg|cocomong|titipo|bread\s*barbershop|pinkfong|baby\s*shark)\b/i.test(
+        t,
+      ),
+    );
+  },
   similarSearch: null,
   similarSearchLoading: false,
   similarCache: {},
-  similarScrollPos: 0,
   getTmdbRomaji: function (item) {
     if (!item) return "";
     const altList =
@@ -2497,12 +2730,12 @@ Object.assign(app, {
   },
   buildAniExploreAllGql: function (fields, isMovie, includeAiring = true) {
     const baseArgs =
-      "type: ANIME, isAdult: false, id_in: $id_in, format_in: $format_in, genre_in: $genre_in, tag_in: $tag_in, season: $season, seasonYear: $seasonYear, countryOfOrigin: $countryOfOrigin";
+      "type: ANIME, isAdult: false, id_in: $id_in, format_in: $format_in, genre_in: $genre_in, tag_in: $tag_in, tag_not_in: $tag_not_in, season: $season, seasonYear: $seasonYear, countryOfOrigin: $countryOfOrigin";
     const airingBlock =
       !isMovie && includeAiring
         ? `airing: Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${baseArgs}, sort: [POPULARITY_DESC], status: RELEASING, startDate_greater: $startDate_greater, startDate_lesser: $startDate_lesser) { ${fields} } }`
         : "";
-    return `query ($page: Int, $perPage: Int, $id_in: [Int], $format_in: [MediaFormat], $genre_in: [String], $tag_in: [String], $season: MediaSeason, $seasonYear: Int, $countryOfOrigin: CountryCode, $startDate_greater: FuzzyDateInt, $startDate_lesser: FuzzyDateInt, $newest_lesser: FuzzyDateInt) {
+    return `query ($page: Int, $perPage: Int, $id_in: [Int], $format_in: [MediaFormat], $genre_in: [String], $tag_in: [String], $tag_not_in: [String], $season: MediaSeason, $seasonYear: Int, $countryOfOrigin: CountryCode, $startDate_greater: FuzzyDateInt, $startDate_lesser: FuzzyDateInt, $newest_lesser: FuzzyDateInt) {
 pop: Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${baseArgs}, sort: [POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED], startDate_greater: $startDate_greater, startDate_lesser: $startDate_lesser) { ${fields} } }
 trend: Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${baseArgs}, sort: [TRENDING_DESC, POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED], startDate_greater: $startDate_greater, startDate_lesser: $startDate_lesser) { ${fields} } }
 newest: Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${baseArgs}, sort: [START_DATE_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED], startDate_greater: $startDate_greater, startDate_lesser: $newest_lesser) { ${fields} } }
@@ -2511,8 +2744,8 @@ ${airingBlock}
   },
   buildAniCatalogGql: function (fields, hasPageInfo = false) {
     const pi = hasPageInfo ? "pageInfo { hasNextPage } " : "";
-    return `query ($page: Int, $perPage: Int, $id_in: [Int], $format_in: [MediaFormat], $sort: [MediaSort], $genre_in: [String], $tag_in: [String], $season: MediaSeason, $seasonYear: Int, $status: MediaStatus, $status_not_in: [MediaStatus], $countryOfOrigin: CountryCode, $startDate_greater: FuzzyDateInt, $startDate_lesser: FuzzyDateInt) {
-Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, id_in: $id_in, format_in: $format_in, sort: $sort, genre_in: $genre_in, tag_in: $tag_in, season: $season, seasonYear: $seasonYear, status: $status, status_not_in: $status_not_in, countryOfOrigin: $countryOfOrigin, startDate_greater: $startDate_greater, startDate_lesser: $startDate_lesser) { ${fields} } }
+    return `query ($page: Int, $perPage: Int, $id_in: [Int], $format_in: [MediaFormat], $sort: [MediaSort], $genre_in: [String], $tag_in: [String], $tag_not_in: [String], $season: MediaSeason, $seasonYear: Int, $status: MediaStatus, $status_not_in: [MediaStatus], $countryOfOrigin: CountryCode, $startDate_greater: FuzzyDateInt, $startDate_lesser: FuzzyDateInt) {
+Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, id_in: $id_in, format_in: $format_in, sort: $sort, genre_in: $genre_in, tag_in: $tag_in, tag_not_in: $tag_not_in, season: $season, seasonYear: $seasonYear, status: $status, status_not_in: $status_not_in, countryOfOrigin: $countryOfOrigin, startDate_greater: $startDate_greater, startDate_lesser: $startDate_lesser) { ${fields} } }
 }`;
   },
   isAnimeItem: function (item) {
@@ -2597,6 +2830,15 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           ? parseInt(String(id).replace("ani_", ""), 10)
           : null);
       if (!aniId && data) {
+        const inflightP =
+          this.animeInFlight?.[`${data.id}_s1`] ||
+          this.animeInFlight?.[String(data.id)];
+        if (inflightP) {
+          await Promise.race([
+            inflightP.catch(() => null),
+            new Promise((r) => setTimeout(r, 3500)),
+          ]);
+        }
         const cachedInfo =
           this.animeCache?.[String(data.id)] ||
           this.animeCache?.[`${data.id}_s1`];
@@ -2674,7 +2916,7 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
       const relFields = `id idMal format status isAdult episodes season seasonYear countryOfOrigin genres averageScore startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large medium }`;
       const recFields = `id idMal format status isAdult episodes season seasonYear countryOfOrigin genres averageScore startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large medium }`;
       let rootMedia = null;
-      if (!aniId) {
+      if (!aniId && !this.isAniRateLimited()) {
         const romajiAlt = this.getTmdbRomaji(data);
         const rawName =
           data.name ||
@@ -2698,14 +2940,20 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
               ? ["MOVIE", "SPECIAL"]
               : ["TV", "TV_SHORT", "ONA", "OVA"];
           const searchQuery = `query ($s: String, $y: Int, $f: [MediaFormat]) { Page(page: 1, perPage: 3) { media(search: $s, seasonYear: $y, format_in: $f, sort: [SEARCH_MATCH, POPULARITY_DESC], type: ANIME) { id format title { romaji english userPreferred } startDate { year } } } }`;
-          let sRes = await this.aniApi(searchQuery, {
-            s: qTitle,
-            y: qYear,
-            f: fmtIn,
-          });
+          let sRes = await this.aniApi(
+            searchQuery,
+            { s: qTitle, y: qYear, f: fmtIn },
+            false,
+            { priority: "low" },
+          );
           let list = sRes?.data?.Page?.media || [];
-          if (list.length === 0 && qYear) {
-            sRes = await this.aniApi(searchQuery, { s: qTitle, f: fmtIn });
+          if (list.length === 0 && qYear && !this.isAniRateLimited()) {
+            sRes = await this.aniApi(
+              searchQuery,
+              { s: qTitle, f: fmtIn },
+              false,
+              { priority: "low" },
+            );
             list = sRes?.data?.Page?.media || [];
           }
           const cand =
@@ -2715,9 +2963,14 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           if (cand) aniId = cand.id;
         }
       }
-      if (aniId) {
-        const rootQuery = `query ($id: Int) { Media(id: $id, type: ANIME) { id format episodes title { romaji english userPreferred } relations { edges { relationType node { ${relFields} } } } recommendations(sort: [RATING_DESC], perPage: 20) { nodes { mediaRecommendation { ${recFields} } } } } }`;
-        const rootRes = await this.aniApi(rootQuery, { id: Number(aniId) });
+      if (aniId && !this.isAniRateLimited()) {
+        const rootQuery = `query ($id: Int) { Media(id: $id, type: ANIME) { id format episodes genres title { romaji english userPreferred } relations { edges { relationType node { ${relFields} relations { edges { relationType node { ${relFields} } } } } } } recommendations(page: 1, perPage: 25, sort: [RATING_DESC]) { pageInfo { hasNextPage } nodes { mediaRecommendation { ${recFields} } } } } }`;
+        const rootRes = await this.aniApi(
+          rootQuery,
+          { id: Number(aniId) },
+          false,
+          { priority: "low" },
+        );
         rootMedia = rootRes?.data?.Media;
       }
       if (rootMedia) {
@@ -2751,18 +3004,21 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         );
         const rawCandidateNodes = [];
         const visitedGraphIds = new Set([Number(aniId)]);
-        let frontierIds = [];
         const isFutureDate = (sd) =>
           !sd?.year ||
           sd.year > maxYear ||
           new Date(sd.year, (sd.month || 1) - 1, sd.day || 1) > new Date();
-        const collectEdges = (edges, hop) => {
+        const collectEdges = (edges, hop, allowExpand = true) => {
           (edges || []).forEach((edge) => {
             const rel = edge?.relationType;
             const node = edge?.node;
             if (!node || !node.id || !validRelTypes.includes(rel)) return;
             if (!validFormats.includes(node.format)) return;
-            if (expandRelTypes.includes(rel) && !visitedGraphIds.has(node.id)) {
+            if (
+              allowExpand &&
+              expandRelTypes.includes(rel) &&
+              !visitedGraphIds.has(node.id)
+            ) {
               const canExpand =
                 hop === 1
                   ? ["SEQUEL", "PREQUEL", "PARENT", "SIDE_STORY"].includes(rel)
@@ -2772,10 +3028,7 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
                     ["TV", "TV_SHORT", "ONA", "OVA", "MOVIE"].includes(
                       node.format,
                     );
-              if (canExpand) {
-                visitedGraphIds.add(node.id);
-                frontierIds.push(node.id);
-              }
+              if (canExpand) visitedGraphIds.add(node.id);
             }
             if (seenAniIds.has(node.id)) return;
             if (node.isAdult || (node.genres && node.genres.includes("Hentai")))
@@ -2790,15 +3043,15 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             rawCandidateNodes.push({ node, rel, hop });
           });
         };
-        collectEdges(rootMedia.relations?.edges, 1);
-        for (let step = 2; step <= 4 && frontierIds.length > 0; step++) {
-          const batchIds = frontierIds.slice(0, 15);
-          frontierIds = [];
-          const hopQuery = `query ($ids: [Int]) { Page(page: 1, perPage: 15) { media(id_in: $ids, type: ANIME) { id relations { edges { relationType node { ${relFields} } } } } } }`;
-          const hopRes = await this.aniApi(hopQuery, { ids: batchIds });
-          const hopMediaList = hopRes?.data?.Page?.media || [];
-          hopMediaList.forEach((hm) => collectEdges(hm.relations?.edges, step));
-        }
+        collectEdges(rootMedia.relations?.edges, 1, true);
+        (rootMedia.relations?.edges || []).forEach((edge) => {
+          if (
+            expandRelTypes.includes(edge?.relationType) &&
+            edge?.node?.relations?.edges
+          ) {
+            collectEdges(edge.node.relations.edges, 2, false);
+          }
+        });
         rawCandidateNodes.sort(
           (a, b) =>
             (a.node.startDate?.year || 9999) - (b.node.startDate?.year || 9999),
@@ -2912,21 +3165,53 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
               });
           });
         }
+        const parentEdge = (rootMedia.relations?.edges || []).find(
+          (e) =>
+            ["PARENT", "PREQUEL", "MAIN_STORY", "FULL_STORY"].includes(
+              e?.relationType,
+            ) && ["TV", "MOVIE"].includes(e?.node?.format),
+        );
+        const parentAniId = parentEdge?.node?.id || null;
+        let recNodes = [...(rootMedia.recommendations?.nodes || [])];
+        let recHasNext = Boolean(
+          rootMedia.recommendations?.pageInfo?.hasNextPage,
+        );
+        let recSourceAniId = Number(aniId);
+        let extraGenres = [];
+        if (recNodes.length < 10 && parentAniId && !this.isAniRateLimited()) {
+          const pRecQ = `query ($id: Int) { Media(id: $id, type: ANIME) { genres recommendations(page: 1, perPage: 25, sort: [RATING_DESC]) { pageInfo { hasNextPage } nodes { mediaRecommendation { ${recFields} } } } } }`;
+          const pRecRes = await this.aniApi(
+            pRecQ,
+            { id: Number(parentAniId) },
+            false,
+            { priority: "low" },
+          );
+          const pNodes = pRecRes?.data?.Media?.recommendations?.nodes || [];
+          if (pNodes.length > 0) recNodes = [...recNodes, ...pNodes];
+          if ((rootMedia.recommendations?.nodes?.length || 0) < 5) {
+            recSourceAniId = Number(parentAniId);
+            recHasNext = Boolean(
+              pRecRes?.data?.Media?.recommendations?.pageInfo?.hasNextPage,
+            );
+          }
+          extraGenres = pRecRes?.data?.Media?.genres || [];
+        }
         const aniRecItems = [];
         const usedTmdbIds = new Set();
-        (rootMedia.recommendations?.nodes || []).forEach((r) => {
-          const m = r?.mediaRecommendation;
+        const pushValidAniRec = (m, outArr, useTmdbPool = true) => {
           if (
             !m ||
             !m.id ||
             seenAniIds.has(m.id) ||
             !validFormats.includes(m.format)
           )
-            return;
-          if (m.isAdult || (m.genres && m.genres.includes("Hentai"))) return;
+            return false;
+          if (m.isAdult || (m.genres && m.genres.includes("Hentai")))
+            return false;
+          if (this.isKr3dKidsAni && this.isKr3dKidsAni(m)) return false;
           if (m.status === "CANCELLED" || m.status === "NOT_YET_RELEASED")
-            return;
-          if (isFutureDate(m.startDate)) return;
+            return false;
+          if (isFutureDate(m.startDate)) return false;
           const rawTitles = [
             m.title?.english,
             m.title?.romaji,
@@ -2936,9 +3221,9 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             m.format !== "MOVIE" &&
             rawTitles.some((rt) => isSeasonSequel(rt))
           )
-            return;
+            return false;
           const mTitles = rawTitles.map(normTitle);
-          if (mTitles.some((t) => seenTitles.has(t))) return;
+          if (mTitles.some((t) => seenTitles.has(t))) return false;
           const mBases = rawTitles
             .map((rt) => normTitle(getBase(rt)))
             .filter(Boolean);
@@ -2951,12 +3236,14 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
                 ),
             )
           )
-            return;
+            return false;
           let matchedTmdbCard = null;
-          for (const mt of mTitles) {
-            if (tmdbByNorm.has(mt)) {
-              matchedTmdbCard = tmdbByNorm.get(mt);
-              break;
+          if (useTmdbPool) {
+            for (const mt of mTitles) {
+              if (tmdbByNorm.has(mt)) {
+                matchedTmdbCard = tmdbByNorm.get(mt);
+                break;
+              }
             }
           }
           if (seriesFormats.includes(m.format)) {
@@ -2974,13 +3261,19 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             ]
               .filter(Boolean)
               .forEach((t) => seenTitles.add(normTitle(t)));
-            aniRecItems.push(matchedTmdbCard);
-            return;
+            outArr.push(matchedTmdbCard);
+            return true;
           }
           const card = toCardObj(m);
-          if (card.poster_path && !this.isBlocked(card, card.media_type))
-            aniRecItems.push(card);
-        });
+          if (card.poster_path && !this.isBlocked(card, card.media_type)) {
+            outArr.push(card);
+            return true;
+          }
+          return false;
+        };
+        recNodes.forEach((r) =>
+          pushValidAniRec(r?.mediaRecommendation, aniRecItems, true),
+        );
         const tmdbExtraItems = [];
         tmdbRawList.forEach((c) => {
           if (usedTmdbIds.has(String(c.id))) return;
@@ -2996,6 +3289,48 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           ...aniRecItems,
           ...tmdbExtraItems,
         ];
+        const fillGenres = (
+          rootMedia.genres?.length
+            ? rootMedia.genres
+            : extraGenres.length
+              ? extraGenres
+              : (data?.genres || []).map((g) =>
+                  typeof g === "object" ? g.name : g,
+                )
+        )
+          .filter((g) => g && g !== "Hentai" && g !== "Animation")
+          .slice(0, 2);
+        let genreUsed = false;
+        if (finalAnimeItems.length < 10 && !this.isAniRateLimited()) {
+          const hasGenres = fillGenres.length > 0;
+          const fillQ =
+            "query ($p: Int, $pp: Int" +
+            (hasGenres ? ", $g: [String]" : "") +
+            ") { Page(page: $p, perPage: $pp) { pageInfo { hasNextPage } media(" +
+            (hasGenres ? "genre_in: $g, " : "") +
+            "type: ANIME, isAdult: false, sort: [POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]) { " +
+            recFields +
+            " } } }";
+          const fillVars = hasGenres
+            ? { p: 1, pp: 24, g: fillGenres }
+            : { p: 1, pp: 24 };
+          const fillRes = await this.aniApi(fillQ, fillVars, false, {
+            priority: "low",
+          });
+          const fillList = fillRes?.data?.Page?.media || [];
+          for (const fm of fillList) {
+            if (finalAnimeItems.length >= 15) break;
+            pushValidAniRec(fm, finalAnimeItems, false);
+          }
+          if (fillList.length > 0) genreUsed = true;
+        }
+        if (!this._aniSimilarMeta) this._aniSimilarMeta = {};
+        this._aniSimilarMeta[cacheKey] = {
+          aniId: recSourceAniId,
+          genres: fillGenres,
+          recHasNext,
+          genreUsed,
+        };
         if (finalAnimeItems.length > 0) {
           this.lruSet(this.similarCache, cacheKey, finalAnimeItems, "similar");
           return finalAnimeItems;
@@ -3029,13 +3364,66 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         }
       }
     }
-    const [recRes, simRes] = await Promise.all([
-      this.api(`/${type}/${id}/recommendations`, {
-        page: page,
-      }),
-      this.api(`/${type}/${id}/similar`, {
-        page: page,
-      }),
+    const colId =
+      type === "movie" && data?.belongs_to_collection?.id
+        ? data.belongs_to_collection.id
+        : null;
+    const kwList =
+      (type === "movie" ? data?.keywords?.keywords : data?.keywords?.results) ||
+      [];
+    const kwIds = kwList.map((x) => x.id);
+    const netIds = (data?.networks || []).map((x) => x.id);
+    let cwKw = null;
+    if (type === "tv" && netIds.includes(71)) {
+      const isHero = kwList.some(
+        (w) =>
+          [9715, 9717, 155030, 158456, 849, 208610, 229266].includes(w.id) ||
+          /superhero|comic|dc\s*comics|vigilante/i.test(w.name),
+      );
+      const isVamp =
+        !isHero && kwList.some((w) => [3133, 3383, 2343].includes(w.id));
+      cwKw = isHero ? 9715 : isVamp ? "3133|3383" : null;
+    }
+    const tropeConfigs = [
+      {
+        kws: [1279, 11612, 13005, 14781, 188343, 40895],
+        fallback: "11612|13005|1279",
+      },
+      {
+        kws: [10909, 162813, 210596, 214780, 203173],
+        fallback: "10909|162813",
+      },
+      { kws: [6149, 9946, 11578, 14819, 186064], fallback: "6149|9946" },
+    ];
+    const matchedTrope = tropeConfigs.find((cfg) =>
+      kwIds.some((kid) => cfg.kws.includes(kid)),
+    );
+    const hasMedical = kwIds.some((kid) =>
+      [1279, 11612, 13005, 14781, 188343, 40895].includes(kid),
+    );
+    const premiseKwParam = matchedTrope
+      ? matchedTrope.kws.filter((kid) => kwIds.includes(kid)).join("|") ||
+        matchedTrope.fallback
+      : null;
+    const [recRes, simRes, col, cwRes, disc] = await Promise.all([
+      this.api(`/${type}/${id}/recommendations`, { page: page }),
+      this.api(`/${type}/${id}/similar`, { page: page }),
+      colId
+        ? this.api(`/collection/${colId}`).catch(() => null)
+        : Promise.resolve(null),
+      cwKw
+        ? this.api("/discover/tv", {
+            with_networks: 71,
+            with_keywords: cwKw,
+            sort_by: "popularity.desc",
+          }).catch(() => null)
+        : Promise.resolve(null),
+      premiseKwParam
+        ? this.api(`/discover/${type}`, {
+            with_keywords: premiseKwParam,
+            sort_by: "popularity.desc",
+          }).catch(() => null)
+        : Promise.resolve(null),
     ]);
     const checkCandidate = (item) =>
       this.isValidSimilarCandidate(item, data, type);
@@ -3046,7 +3434,6 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     const franchiseItems = [];
     const tropeItems = [];
     const scoredCandidates = [];
-
     const collectCandidates = (items, targetList, customFilter = null) => {
       for (const it of items || []) {
         const sid = String(it.id);
@@ -3061,48 +3448,17 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         }
       }
     };
-
-    if (type === "movie" && data?.belongs_to_collection?.id) {
-      try {
-        const col = await this.api(
-          `/collection/${data.belongs_to_collection.id}`,
-        );
-        const parts =
-          col && Array.isArray(col.parts)
-            ? col.parts.filter(
-                (p) => String(p.id) !== String(id) && checkCandidate(p),
-              )
-            : [];
-        parts.sort((a, b) =>
-          (a.release_date || "").localeCompare(b.release_date || ""),
-        );
-        collectCandidates(parts, franchiseItems);
-      } catch (e) {}
-    }
-    const kwList =
-      (type === "movie" ? data?.keywords?.keywords : data?.keywords?.results) ||
-      [];
-    const kwIds = kwList.map((x) => x.id);
-    const netIds = (data?.networks || []).map((x) => x.id);
-    if (type === "tv" && netIds.includes(71)) {
-      const isHero = kwList.some(
-        (w) =>
-          [9715, 9717, 155030, 158456, 849, 208610, 229266].includes(w.id) ||
-          /superhero|comic|dc\s*comics|vigilante/i.test(w.name),
+    if (col && Array.isArray(col.parts)) {
+      const parts = col.parts.filter(
+        (p) => String(p.id) !== String(id) && checkCandidate(p),
       );
-      const isVamp =
-        !isHero && kwList.some((w) => [3133, 3383, 2343].includes(w.id));
-      const cwKw = isHero ? 9715 : isVamp ? "3133|3383" : null;
-      if (cwKw) {
-        try {
-          const cwRes = await this.api("/discover/tv", {
-            with_networks: 71,
-            with_keywords: cwKw,
-            sort_by: "popularity.desc",
-          });
-          collectCandidates(cwRes?.results, franchiseItems);
-        } catch (e) {}
-      }
+      parts.sort((a, b) =>
+        (a.release_date || "").localeCompare(b.release_date || ""),
+      );
+      collectCandidates(parts, franchiseItems);
+    }
+    if (cwRes?.results) {
+      collectCandidates(cwRes.results, franchiseItems);
     }
     const allCandidates = [
       ...(recRes?.results || []),
@@ -3163,34 +3519,8 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         franchiseItems.push(c);
       }
     }
-    const tropeConfigs = [
-      {
-        kws: [1279, 11612, 13005, 14781, 188343, 40895],
-        fallback: "11612|13005|1279",
-      },
-      {
-        kws: [10909, 162813, 210596, 214780, 203173],
-        fallback: "10909|162813",
-      },
-      { kws: [6149, 9946, 11578, 14819, 186064], fallback: "6149|9946" },
-    ];
-    const matchedTrope = tropeConfigs.find((cfg) =>
-      kwIds.some((id) => cfg.kws.includes(id)),
-    );
-    const hasMedical = kwIds.some((id) =>
-      [1279, 11612, 13005, 14781, 188343, 40895].includes(id),
-    );
-    if (matchedTrope) {
-      const premiseKwParam =
-        matchedTrope.kws.filter((id) => kwIds.includes(id)).join("|") ||
-        matchedTrope.fallback;
-      try {
-        const disc = await this.api(`/discover/${type}`, {
-          with_keywords: premiseKwParam,
-          sort_by: "popularity.desc",
-        });
-        collectCandidates(disc?.results, tropeItems);
-      } catch (e) {}
+    if (disc?.results) {
+      collectCandidates(disc.results, tropeItems);
     }
     collectCandidates(
       recRes?.results,
@@ -3215,10 +3545,15 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     this.lruSet(this.similarCache, cacheKey, finalItems, "similar");
     return finalItems;
   },
-  syncSimilarSearchHeader(type, title) {
+  syncSimilarSearchHeader(type, title, isAnime = false) {
     const t = type || this.similarSearch?.type;
     const tit = title || this.similarSearch?.title || "";
-    const categoryText = t === "movie" ? "Similar Movies" : "Similar Shows";
+    const isAni = isAnime || Boolean(this.similarSearch?.isAnime);
+    const categoryText = isAni
+      ? "Similar Anime"
+      : t === "movie"
+        ? "Similar Movies"
+        : "Similar Shows";
     const textEl = this.$g("similar-search-badge-text");
     if (textEl) textEl.innerText = `${categoryText} : ${tit}`;
     const wrapEl = this.$g("similar-search-badge-wrap");
@@ -3235,15 +3570,27 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     this.navigate("search");
     this.openingSimilarSearch = false;
     this.resetSearchYearSort();
+    const baseData = currentData || this.currentShow;
+    const isAniSim = Boolean(
+      String(id).startsWith("ani_") || this.isAnimeItem(baseData),
+    );
     this.similarSearch = {
       id: id,
       type: type,
       title: title,
-      data: currentData || this.currentShow,
+      data: baseData,
+      isAnime: isAniSim,
       page: 1,
-      totalPages: 1,
+      totalPages: isAniSim ? 20 : 5,
+      aniId: null,
+      aniGenres: [],
+      aniRecPage: 1,
+      aniRecDone: false,
+      aniGenrePage: 0,
+      aniGenreDone: false,
+      items: [],
     };
-    this.syncSimilarSearchHeader(type, title);
+    this.syncSimilarSearchHeader(type, title, isAniSim);
     const inp = this.$g("search-input");
     if (inp) {
       inp.value = "";
@@ -3272,12 +3619,28 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     await this.loadSimilarSearchPage(1, true);
     this.forceScrollTop(true);
   },
-  renderSimilarSearchResults: function () {
+  renderSimilarSearchResults: function (appendItems = null) {
     if (!this.similarSearch) return;
-    const list = this.similarSearch.items || [];
     const grid = this.$g("search-grid");
     const syWrap = this.$g("search-year-sort-wrap");
     if (syWrap) syWrap.style.display = "none";
+    if (Array.isArray(appendItems)) {
+      if (grid)
+        grid.querySelectorAll(".dots-loader").forEach((el) => el.remove());
+      if (appendItems.length > 0 && grid) {
+        grid.insertAdjacentHTML(
+          "beforeend",
+          appendItems
+            .map((i) =>
+              this.buildCard(i, i.media_type || this.similarSearch.type),
+            )
+            .join(""),
+        );
+        this.markImgsLoaded(grid.querySelectorAll("img"));
+      }
+      return;
+    }
+    const list = this.similarSearch.items || [];
     if (list.length === 0) {
       grid.innerHTML = '<div class="msg-box">No similar items found.</div>';
     } else {
@@ -3290,50 +3653,331 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
   async loadSimilarSearchPage(page, reset = false) {
     if (!this.similarSearch || this.similarSearchLoading) return;
     this.similarSearchLoading = true;
-    this.startLoader();
-    const { id, type, data: showData } = this.similarSearch;
-    if (reset) {
-      const results = await this.fetchPrioritizedSimilar(id, type, showData, 1);
-      this.similarSearch.page = 1;
-      this.similarSearch.totalPages =
-        String(id).startsWith("ani_") || this.isAnimeItem(showData) ? 1 : 5;
-      this.similarSearch.items = results;
-    } else {
-      const recData = await this.api(`/${type}/${id}/recommendations`, {
-        page: page,
-      });
-      this.similarSearch.page = page;
-      this.similarSearch.totalPages = (recData && recData.total_pages) || 1;
-      const normT = (s) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-      const seenIds = new Set(
-        (this.similarSearch.items || []).map((i) => String(i.id)),
-      );
-      const seenTitles = new Set(
-        (this.similarSearch.items || [])
-          .map((i) => normT(i.title || i.name))
-          .filter(Boolean),
-      );
-      seenIds.add(String(id));
-      const baseShow = showData || this.currentShow;
-      const nextResults = (recData?.results || []).filter((i) => {
+    const simState = this.similarSearch;
+    const { id, type, data: showData } = simState;
+    const gridEl = this.$g("search-grid");
+    try {
+      if (reset) {
+        const results = await this.fetchPrioritizedSimilar(
+          id,
+          type,
+          showData,
+          1,
+        );
+        if (this.similarSearch !== simState) return;
+        if (simState.isAnime) {
+          const meta = this._aniSimilarMeta?.[`${type}_${id}_v4`] || {};
+          simState.aniId =
+            meta.aniId ||
+            showData?.ani_id ||
+            (String(id).startsWith("ani_")
+              ? parseInt(String(id).replace("ani_", ""), 10)
+              : null) ||
+            this.animeCache?.[String(id)]?.aniId ||
+            this.animeCache?.[`${id}_s1`]?.aniId ||
+            null;
+          simState.aniGenres =
+            meta.genres && meta.genres.length
+              ? meta.genres
+              : (showData?.genres || [])
+                  .map((g) => (typeof g === "object" ? g.name : g))
+                  .filter((g) => g && g !== "Hentai" && g !== "Animation")
+                  .slice(0, 2);
+          simState.aniRecPage = 1;
+          simState.aniRecDone = !simState.aniId || meta.recHasNext === false;
+          simState.aniGenrePage = meta.genreUsed ? 1 : 0;
+          simState.aniGenreDone = false;
+          simState.totalPages = 20;
+          if (
+            typeof this.enrichAnimeTmdbPosters === "function" &&
+            results.some((i) => i && String(i.id).startsWith("ani_"))
+          ) {
+            await this.enrichAnimeTmdbPosters(results);
+            if (this.similarSearch !== simState) return;
+          }
+        } else {
+          simState.totalPages = 5;
+        }
+        const cleanResults = (results || []).filter(
+          (i) => i && !i._blockedByTmdb,
+        );
+        simState.page = 1;
+        simState.items = cleanResults;
+        this.renderSimilarSearchResults();
+        this.forceScrollTop(true);
+      } else if (simState.isAnime) {
+        if (gridEl && !gridEl.querySelector(".dots-loader")) {
+          const bLoader = document.createElement("div");
+          bLoader.className = "dots-loader sim-bottom-loader";
+          bLoader.style.cssText = "grid-column:1 / -1;padding:14px 0 24px;";
+          bLoader.innerHTML =
+            '<span class="dot"></span><span class="dot"></span><span class="dot"></span>';
+          gridEl.appendChild(bLoader);
+        }
+        const rem = this.getAniRateLimitRemainingMs();
+        if (rem > 5000) return;
+        await new Promise((r) => setTimeout(r, Math.max(3000, rem)));
         if (
-          seenIds.has(String(i.id)) ||
-          seenTitles.has(normT(i.title || i.name))
+          this.similarSearch !== simState ||
+          this.currentView !== "search" ||
+          this.isAniRateLimited()
         )
+          return;
+        const normTitle = (s) =>
+          (s || "")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
+        const getBase = (s) =>
+          (s || "")
+            .replace(
+              /\s*[:\-~]?\s*(?:(?:the\s+)?final\s+season|(?:[0-9]+(?:st|nd|rd|th)?|first|second|third|fourth|fifth|sixth)?\s*(?:season|cour|part)\s*(?:[0-9]+(?:st|nd|rd|th)?)?).*$/i,
+              "",
+            )
+            .replace(/\s+(?:[0-9]+|ii|iii|iv|v|vi|vii|viii)\s*$/i, "")
+            .replace(/\s*\((?:tv|ona|ova|special|season\s*\d+)\)\s*$/i, "")
+            .trim();
+        const isSeasonSequel = (s) => {
+          if (!s) return false;
+          if (
+            /\b(?:season\s*0*(?:[2-9]|\d{2,})|0*(?:[2-9]|\d{2,})(?:st|nd|rd|th)\s+season|(?:second|third|fourth|fifth|sixth|final)\s+season|part\s*0*(?:[2-9]|\d{2,})|cour\s*0*(?:[2-9]|\d{2,})|0*(?:[2-9]|\d{2,})(?:nd|rd|th)\s+(?:cour|part)|s0*(?:[2-9]|\d{2,}))\b/i.test(
+              s,
+            )
+          )
+            return true;
+          if (
+            /(?:[:\-]\s*|\s+)(?:ii|iii|iv|v|vi|vii|viii|ix|x|[2-9])\s*$/i.test(
+              s,
+            )
+          )
+            return true;
           return false;
-        return this.isValidSimilarCandidate(i, baseShow, type);
-      });
-      this.similarSearch.items = [
-        ...(this.similarSearch.items || []),
-        ...nextResults,
-      ];
+        };
+        const validFormats = [
+          "TV",
+          "TV_SHORT",
+          "MOVIE",
+          "OVA",
+          "ONA",
+          "SPECIAL",
+        ];
+        const maxYear = new Date().getFullYear() + 1;
+        const isFutureDate = (sd) =>
+          !sd?.year ||
+          sd.year > maxYear ||
+          new Date(sd.year, (sd.month || 1) - 1, sd.day || 1) > new Date();
+        const seenIds = new Set(
+          (simState.items || []).map((i) => String(i.id)),
+        );
+        const seenAniIds = new Set();
+        const seenTitles = new Set();
+        const seenBases = new Set();
+        const rootBases = new Set(
+          [
+            showData?.title,
+            showData?.name,
+            showData?.original_title,
+            showData?.original_name,
+          ]
+            .filter(Boolean)
+            .map((t) => normTitle(getBase(t)))
+            .filter(Boolean),
+        );
+        seenIds.add(String(id));
+        if (simState.aniId) seenAniIds.add(Number(simState.aniId));
+        (simState.items || []).forEach((it) => {
+          if (it.ani_id) seenAniIds.add(Number(it.ani_id));
+          [it.title, it.name, it.romaji, it.original_title, it.original_name]
+            .filter(Boolean)
+            .forEach((t) => {
+              seenTitles.add(normTitle(t));
+              const b = normTitle(getBase(t));
+              if (b) seenBases.add(b);
+            });
+        });
+        const aniSimFields =
+          "id idMal format status isAdult episodes season seasonYear countryOfOrigin genres averageScore startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large medium }";
+        const isCancelled = () =>
+          this.similarSearch !== simState || this.currentView !== "search";
+        const nextResults = [];
+        const pushMedia = (m) => {
+          if (
+            !m ||
+            !m.id ||
+            seenAniIds.has(m.id) ||
+            seenIds.has("ani_" + m.id) ||
+            !validFormats.includes(m.format)
+          )
+            return;
+          if (m.isAdult || (m.genres && m.genres.includes("Hentai"))) return;
+          if (this.isKr3dKidsAni && this.isKr3dKidsAni(m)) return;
+          if (
+            m.status === "CANCELLED" ||
+            m.status === "NOT_YET_RELEASED" ||
+            isFutureDate(m.startDate)
+          )
+            return;
+          const rawTitles = [
+            m.title?.english,
+            m.title?.romaji,
+            m.title?.userPreferred,
+          ].filter(Boolean);
+          if (
+            m.format !== "MOVIE" &&
+            rawTitles.some((rt) => isSeasonSequel(rt))
+          )
+            return;
+          const mTitles = rawTitles.map(normTitle);
+          if (mTitles.some((t) => seenTitles.has(t))) return;
+          const mBases = rawTitles
+            .map((rt) => normTitle(getBase(rt)))
+            .filter(Boolean);
+          if (
+            mBases.some(
+              (b) =>
+                seenBases.has(b) ||
+                Array.from(rootBases).some(
+                  (rb) => rb.length >= 4 && (b === rb || b.startsWith(rb)),
+                ),
+            )
+          )
+            return;
+          seenAniIds.add(m.id);
+          seenIds.add("ani_" + m.id);
+          mTitles.forEach((t) => seenTitles.add(t));
+          if (["TV", "TV_SHORT", "ONA"].includes(m.format))
+            mBases.forEach((b) => seenBases.add(b));
+          const card = this.toAniCard(m, m.format === "MOVIE");
+          if (
+            card &&
+            card.poster_path &&
+            !this.isBlocked(card, card.media_type)
+          )
+            nextResults.push(card);
+        };
+        if (
+          !simState.aniRecDone &&
+          simState.aniId &&
+          !this.isAniRateLimited()
+        ) {
+          const nextRP = (simState.aniRecPage || 1) + 1;
+          const recQ =
+            "query ($id: Int, $p: Int) { Media(id: $id, type: ANIME) { recommendations(page: $p, perPage: 25, sort: [RATING_DESC]) { pageInfo { hasNextPage } nodes { mediaRecommendation { " +
+            aniSimFields +
+            " } } } } }";
+          const rRes = await this.aniApi(
+            recQ,
+            { id: Number(simState.aniId), p: nextRP },
+            false,
+            { priority: "low", isCancelled },
+          );
+          if (isCancelled()) return;
+          const rData = rRes?.data?.Media?.recommendations;
+          if (rData) {
+            simState.aniRecPage = nextRP;
+            simState.aniRecDone = !rData.pageInfo?.hasNextPage;
+            (rData.nodes || []).forEach((n) =>
+              pushMedia(n?.mediaRecommendation),
+            );
+          } else if (this.isAniRateLimited()) {
+            return;
+          } else {
+            simState.aniRecDone = true;
+          }
+        }
+        if (
+          nextResults.length < 8 &&
+          !simState.aniGenreDone &&
+          !this.isAniRateLimited()
+        ) {
+          const nextGP = (simState.aniGenrePage || 0) + 1;
+          const gList = simState.aniGenres || [];
+          const hasG = gList.length > 0;
+          const gQ =
+            "query ($p: Int, $pp: Int" +
+            (hasG ? ", $g: [String]" : "") +
+            ") { Page(page: $p, perPage: $pp) { pageInfo { hasNextPage } media(" +
+            (hasG ? "genre_in: $g, " : "") +
+            "type: ANIME, isAdult: false, sort: [POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]) { " +
+            aniSimFields +
+            " } } }";
+          const gVars = hasG
+            ? { p: nextGP, pp: 24, g: gList }
+            : { p: nextGP, pp: 24 };
+          const gRes = await this.aniApi(gQ, gVars, false, {
+            priority: "low",
+            isCancelled,
+          });
+          if (isCancelled()) return;
+          const gPage = gRes?.data?.Page;
+          if (gPage) {
+            simState.aniGenrePage = nextGP;
+            simState.aniGenreDone = !gPage.pageInfo?.hasNextPage;
+            (gPage.media || []).forEach((m) => pushMedia(m));
+          } else if (this.isAniRateLimited()) {
+            return;
+          } else {
+            simState.aniGenreDone = true;
+          }
+        }
+        if (
+          nextResults.length > 0 &&
+          typeof this.enrichAnimeTmdbPosters === "function"
+        ) {
+          await this.enrichAnimeTmdbPosters(nextResults);
+          if (isCancelled()) return;
+        }
+        const cleanNext = nextResults.filter((i) => i && !i._blockedByTmdb);
+        simState.page = page;
+        simState.items = [...(simState.items || []), ...cleanNext];
+        if (simState.aniRecDone && simState.aniGenreDone)
+          simState.totalPages = page;
+        this.renderSimilarSearchResults(cleanNext);
+      } else {
+        if (gridEl && !gridEl.querySelector(".dots-loader")) {
+          const bLoader = document.createElement("div");
+          bLoader.className = "dots-loader sim-bottom-loader";
+          bLoader.style.cssText = "grid-column:1 / -1;padding:14px 0 24px;";
+          bLoader.innerHTML =
+            '<span class="dot"></span><span class="dot"></span><span class="dot"></span>';
+          gridEl.appendChild(bLoader);
+        }
+        const recData = await this.api(`/${type}/${id}/recommendations`, {
+          page: page,
+        });
+        if (this.similarSearch !== simState) return;
+        simState.page = page;
+        simState.totalPages = (recData && recData.total_pages) || 1;
+        const normT = (s) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const seenIds = new Set(
+          (simState.items || []).map((i) => String(i.id)),
+        );
+        const seenTitles = new Set(
+          (simState.items || [])
+            .map((i) => normT(i.title || i.name))
+            .filter(Boolean),
+        );
+        seenIds.add(String(id));
+        const baseShow = showData || this.currentShow;
+        const nextResults = (recData?.results || []).filter((i) => {
+          if (
+            seenIds.has(String(i.id)) ||
+            seenTitles.has(normT(i.title || i.name))
+          )
+            return false;
+          return this.isValidSimilarCandidate(i, baseShow, type);
+        });
+        simState.items = [...(simState.items || []), ...nextResults];
+        this.renderSimilarSearchResults(nextResults);
+      }
+    } finally {
+      if (gridEl)
+        gridEl
+          .querySelectorAll(".sim-bottom-loader")
+          .forEach((el) => el.remove());
+      this.similarSearchLoading = false;
     }
-    this.renderSimilarSearchResults();
-    if (reset) {
-      this.forceScrollTop(true);
-    }
-    this.similarSearchLoading = false;
-    this.stopLoader();
   },
   loadNextSimilarPage: function () {
     if (
@@ -3411,10 +4055,22 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
       null;
     const seqChain = !isMultiSeasonTmdb ? allSeqChain : null;
     const lastPlayedS = this.getLastPlayedSeason(data);
+    const singleAnimeFmt =
+      isAnime && (seasons || []).length === 1
+        ? String(
+            data?.format || curShowAnimeInfo?.animeFormat || data?.type || "",
+          ).toUpperCase()
+        : "";
     grid.innerHTML = (seasons || [])
       .map((s) => {
         const sNum = parseInt(s.season_number || s.season || s, 10) || 1;
-        const sName = s.name || `Season ${sNum}`;
+        const sName =
+          (singleAnimeFmt === "OVA" || singleAnimeFmt === "SPECIAL") &&
+          (!s.name || /^season\s*1$/i.test(String(s.name).trim()))
+            ? singleAnimeFmt === "OVA"
+              ? "OVA"
+              : "Special"
+            : s.name || `Season ${sNum}`;
         let sYear = "";
         if (s.air_date) {
           const yr = new Date(s.air_date).getFullYear();
@@ -3593,6 +4249,57 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
       }
     }
   },
+  applyAnimeSeasonDate: function (showId, sNum, dateStr, persist = true) {
+    if (!showId || !dateStr || typeof dateStr !== "string") return false;
+    const parts = dateStr.split("-");
+    const yr = parseInt(parts[0], 10);
+    const mo = parseInt(parts[1], 10);
+    const sName =
+      mo >= 1 && mo <= 3
+        ? "Winter"
+        : mo >= 4 && mo <= 6
+          ? "Spring"
+          : mo >= 7 && mo <= 9
+            ? "Summer"
+            : mo >= 10 && mo <= 12
+              ? "Fall"
+              : "";
+    if (!sName || !yr) return false;
+    if (!this.animeCache) this.animeCache = {};
+    const patch = {
+      season: sName.toUpperCase(),
+      seasonYear: yr,
+      airDate: dateStr,
+      fromEpisode: true,
+    };
+    const sKey = `${showId}_s${sNum}`;
+    this.animeCache[sKey] = Object.assign(this.animeCache[sKey] || {}, patch);
+    if (Number(sNum) === 1) {
+      const rootKey = String(showId);
+      this.animeCache[rootKey] = Object.assign(
+        this.animeCache[rootKey] || {},
+        patch,
+      );
+    }
+    if (persist) this.persistCache("anime");
+    const cardEl =
+      this.currentShow && String(this.currentShow.id) === String(showId)
+        ? document.querySelector(`.si-season-card[data-season-num="${sNum}"]`)
+        : null;
+    if (cardEl) {
+      let yrEl = cardEl.querySelector(".si-season-year");
+      if (!yrEl) {
+        const content = cardEl.querySelector(".si-season-card-content");
+        if (content) {
+          yrEl = document.createElement("div");
+          yrEl.className = "si-season-year";
+          content.appendChild(yrEl);
+        }
+      }
+      if (yrEl) yrEl.textContent = `${sName} ${yr}`;
+    }
+    return true;
+  },
   resolveAnimeSeasonDates: async function (showId, seasonNums) {
     if (!showId || !seasonNums || seasonNums.length === 0) return;
     const showData =
@@ -3619,6 +4326,7 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         this.animeCache?.[`${showId}_s1`]?.sequelChain ||
         this.animeCache?.[String(showId)]?.sequelChain ||
         null;
+      let updated = false;
       seasonNums.forEach((sNum) => {
         const epForSeason =
           eps.find((ep) => {
@@ -3629,46 +4337,12 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
               sNum
             );
           }) || (sNum === 1 ? eps[0] : null);
-        const epDate = epForSeason?.air_date;
-        if (epDate && typeof epDate === "string") {
-          const parts = epDate.split("-");
-          const yr = parseInt(parts[0], 10);
-          const mo = parseInt(parts[1], 10);
-          let sName = "";
-          if (mo >= 1 && mo <= 3) sName = "Winter";
-          else if (mo >= 4 && mo <= 6) sName = "Spring";
-          else if (mo >= 7 && mo <= 9) sName = "Summer";
-          else if (mo >= 10 && mo <= 12) sName = "Fall";
-          if (sName && yr) {
-            const sKey = `${showId}_s${sNum}`;
-            if (!this.animeCache) this.animeCache = {};
-            if (!this.animeCache[sKey]) this.animeCache[sKey] = {};
-            this.animeCache[sKey].season = sName.toUpperCase();
-            this.animeCache[sKey].seasonYear = yr;
-            this.animeCache[sKey].airDate = epDate;
-            this.animeCache[sKey].fromEpisode = true;
-            const cardEl =
-              this.currentShow && String(this.currentShow.id) === String(showId)
-                ? document.querySelector(
-                    `.si-season-card[data-season-num="${sNum}"]`,
-                  )
-                : null;
-            if (cardEl) {
-              let yrEl = cardEl.querySelector(".si-season-year");
-              if (!yrEl) {
-                const content = cardEl.querySelector(".si-season-card-content");
-                if (content) {
-                  yrEl = document.createElement("div");
-                  yrEl.className = "si-season-year";
-                  content.appendChild(yrEl);
-                }
-              }
-              if (yrEl) yrEl.textContent = `${sName} ${yr}`;
-            }
-          }
-        }
+        if (
+          this.applyAnimeSeasonDate(showId, sNum, epForSeason?.air_date, false)
+        )
+          updated = true;
       });
-      this.persistCache("anime");
+      if (updated) this.persistCache("anime");
       return;
     }
     for (let i = 0; i < seasonNums.length; i += 3) {
@@ -3680,55 +4354,7 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           try {
             const sData = await this.fetchSeasonEpisodes(showId, sNum);
             const ep1Date = sData?.episodes?.[0]?.air_date || sData?.air_date;
-            if (ep1Date && typeof ep1Date === "string") {
-              const parts = ep1Date.split("-");
-              const yr = parseInt(parts[0], 10);
-              const mo = parseInt(parts[1], 10);
-              let sName = "";
-              if (mo >= 1 && mo <= 3) sName = "Winter";
-              else if (mo >= 4 && mo <= 6) sName = "Spring";
-              else if (mo >= 7 && mo <= 9) sName = "Summer";
-              else if (mo >= 10 && mo <= 12) sName = "Fall";
-              if (sName && yr) {
-                const sKey = `${showId}_s${sNum}`;
-                if (!this.animeCache) this.animeCache = {};
-                if (!this.animeCache[sKey]) this.animeCache[sKey] = {};
-                this.animeCache[sKey].season = sName.toUpperCase();
-                this.animeCache[sKey].seasonYear = yr;
-                this.animeCache[sKey].airDate = ep1Date;
-                this.animeCache[sKey].fromEpisode = true;
-                if (sNum === 1) {
-                  if (!this.animeCache[String(showId)])
-                    this.animeCache[String(showId)] = {};
-                  this.animeCache[String(showId)].season = sName.toUpperCase();
-                  this.animeCache[String(showId)].seasonYear = yr;
-                  this.animeCache[String(showId)].airDate = ep1Date;
-                  this.animeCache[String(showId)].fromEpisode = true;
-                }
-                this.persistCache("anime");
-                const cardEl =
-                  this.currentShow &&
-                  String(this.currentShow.id) === String(showId)
-                    ? document.querySelector(
-                        `.si-season-card[data-season-num="${sNum}"]`,
-                      )
-                    : null;
-                if (cardEl) {
-                  let yrEl = cardEl.querySelector(".si-season-year");
-                  if (!yrEl) {
-                    const content = cardEl.querySelector(
-                      ".si-season-card-content",
-                    );
-                    if (content) {
-                      yrEl = document.createElement("div");
-                      yrEl.className = "si-season-year";
-                      content.appendChild(yrEl);
-                    }
-                  }
-                  if (yrEl) yrEl.textContent = `${sName} ${yr}`;
-                }
-              }
-            }
+            this.applyAnimeSeasonDate(showId, sNum, ep1Date, true);
           } catch (e) {}
         }),
       );
@@ -3867,7 +4493,11 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             String(x.id) === String(id) ||
             (data && String(x.id) === String(data.id)),
         );
-      const movieLbl = movieInHist ? "Resume Movie" : "Play Movie";
+      const movieLbl = movieInHist
+        ? typeof this.getMovieResumeLabel === "function"
+          ? this.getMovieResumeLabel(id, data)
+          : "Resume Movie"
+        : "Play Movie";
       const movieSvg = movieInHist
         ? PAUSE_BTN_SVG(17, 17)
         : PLAY_BTN_SVG(17, 17);
