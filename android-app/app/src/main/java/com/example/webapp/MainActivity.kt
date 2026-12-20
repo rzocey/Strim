@@ -143,6 +143,44 @@ class MainActivity : AppCompatActivity() {
         0x42.toByte(), 0x60.toByte(), 0x82.toByte()
     )
 
+    @Volatile
+    private var decryptedDbCache: ByteArray? = null
+
+    private fun getDecryptedAnimeDb(): ByteArray? {
+        decryptedDbCache?.let { return it }
+        synchronized(this) {
+            decryptedDbCache?.let { return it }
+            try {
+                val rawKey = getKey("DbKey")
+                val rawIv = getKey("DbIv")
+
+                val keyBytes = rawKey.toByteArray(Charsets.UTF_8)
+                val ivBytes = rawIv.toByteArray(Charsets.UTF_8)
+
+                val encryptedBytes = assets.open("ani_db.dat").use { it.readBytes() }
+
+                val secretKey = SecretKeySpec(keyBytes, "AES")
+                val ivSpec = IvParameterSpec(ivBytes)
+
+                val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, ivSpec)
+
+                val decryptedCompressed = cipher.doFinal(encryptedBytes)
+
+                val decompressedBytes = java.util.zip.GZIPInputStream(ByteArrayInputStream(decryptedCompressed)).use { gzipIn ->
+                    gzipIn.readBytes()
+                }
+
+                decryptedDbCache = decompressedBytes
+                Log.d("WebApp", "Decrypted & decompressed ani_db.dat successfully (${decompressedBytes.size} bytes)")
+                return decompressedBytes
+            } catch (e: Exception) {
+                Log.e("WebApp", "AES/GZIP Decryption Error for ani_db.dat: ${e.localizedMessage}", e)
+                return null
+            }
+        }
+    }
+
     private companion object {
         const val MEDIA_CHANNEL_ID = "app_media_channel"
         const val MEDIA_NOTIFICATION_ID = 1001
@@ -342,6 +380,17 @@ class MainActivity : AppCompatActivity() {
             activity.runOnUiThread {
                 activity.importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
             }
+        }
+
+        @JavascriptInterface
+        fun setAdBlockEnabled(enabled: Boolean) {
+            AdBlockEngine.getInstance().setEnabled(activity, enabled)
+            Log.d("WebApp", "AdBlock enabled set to: $enabled")
+        }
+
+        @JavascriptInterface
+        fun isAdBlockEnabled(): Boolean {
+            return AdBlockEngine.getInstance().isEnabled()
         }
 
     }
@@ -576,7 +625,7 @@ class MainActivity : AppCompatActivity() {
                                 url.contains("/ad/", ignoreCase = true)
                         )
 
-                if (!isInPictureInPictureMode && !isMediaStream && (isAdOrVastTag || AdBlockEngine.getInstance().isBlocked(request.url))) {
+                if (AdBlockEngine.getInstance().isEnabled() && !isInPictureInPictureMode && !isMediaStream && (isAdOrVastTag || AdBlockEngine.getInstance().isBlocked(request.url))) {
                     Log.d("WebApp", "AdBlock Intercepted: $url")
                     val path = request.url.path?.lowercase() ?: ""
                     val acceptHeader = request.requestHeaders?.get("Accept")?.lowercase() ?: request.requestHeaders?.get("accept")?.lowercase() ?: ""
@@ -608,6 +657,16 @@ class MainActivity : AppCompatActivity() {
                 // 1. Intercept app.local and serve plain unencrypted assets from assets/
                 if (url.startsWith("https://app.local/", ignoreCase = true)) {
                     val path = request.url.path
+                    if (path == "/ani_db.json" || path == "/ani_db.dat") {
+                        val dbJsonBytes = getDecryptedAnimeDb()
+                        if (dbJsonBytes != null) {
+                            val resHeaders = mapOf(
+                                "Access-Control-Allow-Origin" to "*",
+                                "Cache-Control" to "no-cache"
+                            )
+                            return WebResourceResponse("application/json", "UTF-8", 200, "OK", resHeaders, ByteArrayInputStream(dbJsonBytes))
+                        }
+                    }
                     if (path == null || path == "/") {
                         val indexUri = android.net.Uri.parse("https://app.local/index.html")
                         return assetLoader.shouldInterceptRequest(indexUri)
@@ -772,23 +831,31 @@ if (window.__appUniversalHook) return;
                 injectNoTap(document);
                 document.addEventListener('DOMContentLoaded', function() { injectNoTap(document); }, { once: true });
 
+                var adBlockOn = true;
+                try {
+                    if (window.AndroidBridge && typeof window.AndroidBridge.isAdBlockEnabled === 'function') {
+                        adBlockOn = window.AndroidBridge.isAdBlockEnabled();
+                    }
+                } catch(err) {}
                 // Pre-define dummy google.ima & handle VAST/JWPlayer 232011 ad errors gracefully
                 try {
-                    if (!window.google) window.google = {};
-                    if (!window.google.ima) {
-                        window.google.ima = {
-                            AdDisplayContainer: function() { return { initialize: function(){} }; },
-                            AdsLoader: function() { return { addEventListener: function(){}, requestAds: function(){} }; },
-                            AdsRequest: function() {},
-                            ViewMode: {},
-                            params: {}
-                        };
+                    if (adBlockOn) {
+                        if (!window.google) window.google = {};
+                        if (!window.google.ima) {
+                            window.google.ima = {
+                                AdDisplayContainer: function() { return { initialize: function(){} }; },
+                                AdsLoader: function() { return { addEventListener: function(){}, requestAds: function(){} }; },
+                                AdsRequest: function() {},
+                                ViewMode: {},
+                                params: {}
+                            };
+                        }
                     }
                 } catch(err) {}
 
                 // Hide broken image icons when poster/image loading fails or when offline, and handle ad 232011 errors
                 window.addEventListener('error', function(e) {
-                    if (e && e.message && (e.message.indexOf('232011') !== -1 || e.message.indexOf('VAST') !== -1)) {
+                    if (adBlockOn && e && e.message && (e.message.indexOf('232011') !== -1 || e.message.indexOf('VAST') !== -1)) {
                         if (e.stopImmediatePropagation) e.stopImmediatePropagation();
                         if (e.preventDefault) e.preventDefault();
                     }

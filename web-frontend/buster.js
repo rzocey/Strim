@@ -1,3 +1,23 @@
+const _ANI_BASE =
+  "id idMal format status episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large medium }";
+const _ANI_ST = "studios(isMain: true) { nodes { name isAnimationStudio } }";
+const _ANI_REL2 = `relations { edges { relationType node { ${_ANI_BASE} ${_ANI_ST} relations { edges { relationType node { ${_ANI_BASE} } } } } } }`;
+const _ANI_REL_Q = `query ($mId: Int) { Media(id: $mId) { ${_ANI_BASE} ${_ANI_ST} ${_ANI_REL2} } }`;
+const _fmtAniDate = (sd, fb = "") =>
+  sd?.year
+    ? `${sd.year}-${String(sd.month || 1).padStart(2, "0")}-${String(sd.day || 1).padStart(2, "0")}`
+    : fb;
+const _stripDiacritics = (s) =>
+  (s || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+const _aniTitles = (t) =>
+  [t?.english, t?.romaji, t?.userPreferred].filter(Boolean);
+const _aniTitle = (t, fb = "") =>
+  t?.english || t?.romaji || t?.userPreferred || fb;
+const _byAniYr = (a, b) =>
+  (a.node?.startDate?.year || 0) - (b.node?.startDate?.year || 0);
 var app = window.app || {};
 Object.assign(app, {
   animeCache: {},
@@ -17,28 +37,31 @@ Object.assign(app, {
     );
   },
   getAnimeBaseTitle(str) {
-    if (!str) return "";
-    return str
+    return (str || "")
       .replace(
-        /\s*[:\-]?\s*(?:(?:the\s+)?final\s+season|(?:[0-9]+(?:st|nd|rd|th)?|first|second|third|fourth|fifth)?\s*(?:season|cour|part)\s*(?:[0-9]+(?:st|nd|rd|th)?)?).*$/i,
+        /\s*[:\-~]?\s*(?:(?:the\s+)?final\s+season|(?:[0-9]+(?:st|nd|rd|th)?|first|second|third|fourth|fifth|sixth)?\s*(?:season|cour|part)\s*(?:[0-9]+(?:st|nd|rd|th)?)?).*$/i,
         "",
       )
-      .replace(/\s+(?:[0-9]+|ii|iii|iv|v|vi)\s*$/i, "")
-      .replace(/\s*\(tv\)\s*$/i, "")
-      .replace(/\s*\(season\s*\d+\)\s*$/i, "")
+      .replace(/\s+(?:[0-9]+|ii|iii|iv|v|vi|vii|viii)\s*$/i, "")
+      .replace(/\s*\((?:tv|ona|ova|special|season\s*\d+)\)\s*$/i, "")
       .trim();
   },
-  isAnimeSeasonSequel(str) {
+  isAnimeSeasonSequel(str, allowMid = true) {
     if (!str) return false;
     if (
-      /\b(?:season\s*0*([2-9]|\d{2,})|0*([2-9]|\d{2,})(?:st|nd|rd|th)\s+season|part\s*0*([2-9]|\d{2,})|cour\s*0*([2-9]|\d{2,})|0*([2-9]|\d{2,})(?:nd|rd|th)\s+cour|s0*([2-9]|\d{2,})|(?:the\s+)?final\s+season|(?:second|third|fourth|fifth|sixth)\s+(?:season|cour|part)|\b[2-9](?:nd|rd|th)\b|\b(?:ii|iii|iv|v|vi|vii|viii|ix|x)\b)\b/i.test(
+      /\b(?:season\s*0*(?:[2-9]|\d{2,})|0*(?:[2-9]|\d{2,})(?:st|nd|rd|th)\s+season|(?:the\s+)?final\s+season|(?:second|third|fourth|fifth|sixth)\s+(?:season|cour|part)|part\s*0*(?:[2-9]|\d{2,})|cour\s*0*(?:[2-9]|\d{2,})|0*(?:[2-9]|\d{2,})(?:nd|rd|th)\s+(?:cour|part)|s0*(?:[2-9]|\d{2,}))\b/i.test(
         str,
       )
     )
       return true;
-    if (/(?:[:\-]\s*|\s+)(?:ii|iii|iv|v|vi|vii|viii|ix|x|[2-9])\s*$/i.test(str))
+    if (
+      allowMid &&
+      /\b(?:[2-9](?:nd|rd|th)|ii|iii|iv|v|vi|vii|viii|ix|x)\b/i.test(str)
+    )
       return true;
-    return false;
+    return /(?:[:\-]\s*|\s+)(?:ii|iii|iv|v|vi|vii|viii|ix|x|[2-9])\s*$/i.test(
+      str,
+    );
   },
   isUnreleasedAniMedia(m) {
     if (!m) return false;
@@ -68,13 +91,7 @@ Object.assign(app, {
     if (["OVA", "SPECIAL", "Special"].includes(fmt)) return true;
     if (fmt && fmt !== "TV" && fmt !== "MOVIE") return false;
     if (!fmt) {
-      const rawQ =
-        it.title?.english ||
-        it.title?.romaji ||
-        it.title?.userPreferred ||
-        it.title ||
-        it.name ||
-        "";
+      const rawQ = _aniTitle(it.title, it.title || it.name || "");
       const romQ = it.title?.romaji || it.romaji || "";
       return (
         /\b(?:ova|special|specials)\b/i.test(rawQ) ||
@@ -85,27 +102,18 @@ Object.assign(app, {
   },
   toAniCard(m, isMovie = false) {
     if (!m) return null;
-    this.seedAniMediaCache(m);
+    const seeded = this.seedAniMediaCache(m) || {};
     const isMovieFmt = isMovie || m.format === "MOVIE";
     const skipTmdbPoster = this.isAnimeOvaOrSpecial(m);
     const tvType =
-      m.format === "OVA"
-        ? "OVA"
-        : m.format === "ONA"
-          ? "ONA"
-          : m.format === "SPECIAL"
-            ? "Special"
-            : m.format === "TV_SHORT"
-              ? "Short"
-              : "Scripted";
-    const rawTitle =
-      m.title?.english || m.title?.romaji || m.title?.userPreferred || "";
+      { OVA: "OVA", ONA: "ONA", SPECIAL: "Special", TV_SHORT: "Short" }[
+        m.format
+      ] || "Scripted";
+    const rawTitle = _aniTitle(m.title);
     const title = rawTitle
       .replace(/\s*[:\-–—~]?\s*\((?:tv|tv\s+series)\)\s*$/i, "")
       .trim();
-    const dateStr = m.startDate?.year
-      ? `${m.startDate.year}-${String(m.startDate.month || 1).padStart(2, "0")}-${String(m.startDate.day || 1).padStart(2, "0")}`
-      : "";
+    const dateStr = _fmtAniDate(m.startDate);
     return {
       id: "ani_" + m.id,
       ani_id: m.id,
@@ -117,15 +125,8 @@ Object.assign(app, {
       type: isMovieFmt ? "movie" : tvType,
       animeFormat: m.format || null,
       poster_path:
-        (!skipTmdbPoster &&
-          this.animeCache &&
-          this.animeCache["ani_" + m.id] &&
-          this.animeCache["ani_" + m.id].tmdbPoster) ||
-        this.getAniCover(m.coverImage) ||
-        m.coverImage?.extraLarge ||
-        m.coverImage?.large ||
-        m.coverImage?.medium ||
-        "",
+        (!skipTmdbPoster && seeded.tmdbPoster) ||
+        this.getAniCover(m.coverImage),
       backdrop_path:
         m.bannerImage || m.coverImage?.extraLarge || m.coverImage?.large || "",
       year: m.startDate?.year ? String(m.startDate.year) : "",
@@ -136,21 +137,17 @@ Object.assign(app, {
       country: m.countryOfOrigin || "JP",
       genres: m.genres || [],
       runtime: m.duration || null,
-      studios: (m.studios?.nodes || [])
-        .filter((s) => s?.isAnimationStudio)
-        .map((s) => s.name),
-      season: this.resolveAnimeSeason(m),
+      studios: seeded.studios || [],
+      season: seeded.season || null,
       episodes: m.episodes || null,
       trailer: m.trailer || null,
       is_anime: true,
       is_anilist: true,
     };
   },
-  ANI_MEDIA_QUERY: `query ($id: Int) { Media(id: $id) { id idMal format season seasonYear studios(isMain: true) { nodes { name isAnimationStudio } } title { romaji english userPreferred native } bannerImage coverImage { extraLarge large } description episodes duration averageScore status startDate { year month day } genres countryOfOrigin trailer { id site } relations { edges { relationType node { id idMal format status episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large medium } relations { edges { relationType node { id idMal format status episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large medium } } } } } } } } }`,
-  animePrewarmQueue: [],
-  animePrewarmPending: new Set(),
-  animePrewarmActive: false,
-  async enrichAnimeTmdbPosters(items) {
+  ANI_SIM_FIELDS: `${_ANI_BASE} isAdult countryOfOrigin genres averageScore`,
+  ANI_MEDIA_QUERY: `query ($id: Int) { Media(id: $id) { ${_ANI_BASE} title { native } ${_ANI_ST} bannerImage description duration averageScore genres countryOfOrigin trailer { id site } ${_ANI_REL2} } }`,
+  async enrichAnimeTmdbPosters(items, reqId = null) {
     if (!Array.isArray(items) || items.length === 0) return;
     const targets = items.filter(
       (it) => it && String(it.id).startsWith("ani_"),
@@ -173,6 +170,12 @@ Object.assign(app, {
         this.cardItemCache[idStr].poster_path = posterPath;
       }
     };
+    const removeBlockedCard = (it, idStr) => {
+      it._blockedByTmdb = true;
+      document
+        .querySelectorAll(`.poster-card[data-show-id="${idStr}"]`)
+        .forEach((c) => c.remove());
+    };
     const pending = [];
     targets.forEach((it) => {
       if (this.isAnimeOvaOrSpecial(it)) return;
@@ -181,13 +184,8 @@ Object.assign(app, {
       if (cached && cached.tmdbPosterMiss) return;
       if (cached && cached.tmdbPoster) {
         if (cached.tmdbId) it.tmdbId = cached.tmdbId;
-        if (this.isBlocked(it, it.media_type)) {
-          it._blockedByTmdb = true;
-          document
-            .querySelectorAll(`.poster-card[data-show-id="${idStr}"]`)
-            .forEach((c) => c.remove());
-          return;
-        }
+        if (this.isBlocked(it, it.media_type))
+          return removeBlockedCard(it, idStr);
         it.poster_path = cached.tmdbPoster;
         swapCardPoster(idStr, cached.tmdbPoster);
         return;
@@ -202,212 +200,160 @@ Object.assign(app, {
         .replace(/\s*[:\-–—~]?\s*\((?:tv|tv\s+series|ona|web)\)\s*$/i, "")
         .replace(/\s+\b(?:tv)\b\s*$/i, "")
         .trim();
-    const stripOvaWord = (s) =>
-      cleanAniTitle(s)
-        .replace(/\s*[:\-–—~]?\s*\((?:ova|special|specials)\)\s*$/i, "")
-        .replace(/\s+\b(?:ova|special|specials)\b\s*$/i, "")
-        .trim();
     const getBase = (s) =>
       cleanAniTitle(s)
         .split(/[:\-–—~]/)[0]
         .trim();
-    const norm = (s) =>
-      cleanAniTitle(s)
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, "");
-    for (let i = 0; i < pending.length; i += pending.length) {
-      const batch = pending;
-      let timedOut = false;
-      const raceAll = (arr) =>
-        Promise.race([
-          Promise.all(arr),
-          new Promise((r) =>
-            setTimeout(() => {
-              timedOut = true;
-              r();
-            }, 4000),
-          ),
-        ]);
-      await raceAll(
-        batch.map(async (it) => {
-          const idStr = String(it.id);
-          const mType = it.media_type === "movie" ? "movie" : "tv";
-          const rawQ = it.title || it.name || it.romaji || "";
-          const cachedMeta = (this.animeCache && this.animeCache[idStr]) || {};
-          const fmt = it.animeFormat || cachedMeta.animeFormat || it.type || "";
-          const isOvaOrSpecial =
-            ["OVA", "SPECIAL", "Special"].includes(fmt) ||
-            /\b(?:ova|special|specials)\b/i.test(rawQ) ||
-            /\b(?:ova|special|specials)\b/i.test(it.romaji || "");
-          const isSpinoffOrSub =
-            isOvaOrSpecial ||
-            ["TV_SHORT", "ONA", "Short"].includes(fmt) ||
-            Boolean(cachedMeta.hasParent) ||
-            this.isAnimeSeasonSequel(rawQ) ||
-            this.isAnimeSeasonSequel(it.romaji || "");
-          const cleanQ = cleanAniTitle(rawQ);
-          const baseQ = getBase(rawQ);
-          const strippedEng = stripOvaWord(rawQ);
-          const strippedRom = stripOvaWord(it.romaji || "");
-          const romQ = cleanAniTitle(it.romaji || "");
-          const queries = [
-            ...new Set(
-              (isSpinoffOrSub
-                ? [cleanQ, romQ, strippedEng, strippedRom]
-                : [cleanQ, romQ, baseQ]
-              ).filter((q) => q && q.length >= 2),
-            ),
-          ];
-          if (queries.length === 0) return;
-          const fullNorms = [
-            ...new Set([cleanQ, romQ].map(norm).filter(Boolean)),
-          ];
-          const strippedNorms = [
-            ...new Set([strippedEng, strippedRom].map(norm).filter(Boolean)),
-          ];
-          const forbiddenNorms = new Set();
-          (cachedMeta.parentTitles || []).forEach((pt) => {
-            const pn = norm(pt);
-            const pbn = norm(getBase(pt));
-            const psn = norm(stripOvaWord(pt));
-            if (pn && !fullNorms.includes(pn)) forbiddenNorms.add(pn);
-            if (pbn && !fullNorms.includes(pbn)) forbiddenNorms.add(pbn);
-            if (psn && !fullNorms.includes(psn)) forbiddenNorms.add(psn);
-          });
-          [rawQ, it.romaji || ""].forEach((t) => {
-            const bn = norm(getBase(t));
-            const sn = norm(stripOvaWord(t));
-            const fn = norm(cleanAniTitle(t));
-            if (bn && fn && bn !== fn) forbiddenNorms.add(bn);
-            if (isOvaOrSpecial && sn && fn && sn !== fn) forbiddenNorms.add(sn);
-          });
-          const subNorms = [rawQ, it.romaji || ""]
-            .map((t) => {
-              const pts = stripOvaWord(t)
-                .split(/[:\-–—~]/)
-                .map((s) => s.trim())
-                .filter(Boolean);
-              return pts.length > 1 ? norm(pts[pts.length - 1]) : "";
-            })
-            .filter((s) => s.length >= 3);
-          const itNorms =
-            !isSpinoffOrSub && fmt === "TV"
-              ? [...new Set([...fullNorms, norm(baseQ)].filter(Boolean))]
-              : fullNorms;
-          const itYr = parseInt(it.year, 10) || 0;
-          try {
-            let match = null;
-            for (const qStr of queries) {
-              const [res, resAlt] = await Promise.all([
-                this.api(`/search/${mType}`, { query: qStr }, tmdbKey),
-                isOvaOrSpecial && mType === "tv"
-                  ? this.api("/search/movie", { query: qStr }, tmdbKey)
-                  : Promise.resolve(null),
-              ]);
-              const hits = [
-                ...((res && res.results) || []),
-                ...((resAlt && resAlt.results) || []),
-              ];
-              match = hits.find((h) => {
-                if (!h || !h.poster_path) return false;
-                const isAnim =
-                  this.isAnimeItem(h) ||
-                  (Array.isArray(h.genre_ids) &&
-                    h.genre_ids.includes(16) &&
-                    ["JP", "KR", "CN"].some(
-                      (c) =>
-                        (h.origin_country || []).includes(c) ||
-                        h.original_language ===
-                          (c === "JP" ? "ja" : c === "KR" ? "ko" : "zh"),
-                    ));
-                if (!isAnim) return false;
-                const hN = norm(h.title || h.name);
-                const hOn = norm(h.original_title || h.original_name);
-                const hYr = parseInt(this.getItemYear(h), 10) || 0;
-                const maxYrDiff = isOvaOrSpecial ? 1 : 2;
-                const yrOk = !itYr || !hYr || Math.abs(hYr - itYr) <= maxYrDiff;
-                if (!yrOk) return false;
-                const hNs = norm(stripOvaWord(h.title || h.name));
-                const hOns = norm(
-                  stripOvaWord(h.original_title || h.original_name),
-                );
-                if (
-                  !fullNorms.includes(hN) &&
-                  !fullNorms.includes(hOn) &&
-                  (forbiddenNorms.has(hN) ||
-                    forbiddenNorms.has(hOn) ||
-                    forbiddenNorms.has(hNs) ||
-                    forbiddenNorms.has(hOns))
-                )
-                  return false;
-                if (fullNorms.some((tn) => hN === tn || hOn === tn))
-                  return true;
-                if (
-                  isOvaOrSpecial &&
-                  strippedNorms.some(
-                    (tn) =>
-                      !forbiddenNorms.has(tn) &&
-                      (hN === tn || hOn === tn || hNs === tn || hOns === tn),
-                  )
-                ) {
-                  return (
-                    subNorms.length === 0 ||
-                    subNorms.some((sn) => hN.includes(sn) || hOn.includes(sn))
-                  );
-                }
-                if (isSpinoffOrSub && subNorms.length > 0) {
-                  return (
-                    subNorms.some(
-                      (sn) =>
-                        sn.length >= 5 && (hN.endsWith(sn) || hOn.endsWith(sn)),
-                    ) &&
-                    [norm(getBase(rawQ)), norm(getBase(it.romaji || ""))]
-                      .filter(Boolean)
-                      .some((b) => hN.startsWith(b) || hOn.startsWith(b))
-                  );
-                }
-                return !isSpinoffOrSub &&
-                  fmt === "TV" &&
-                  (!itYr || !hYr || Math.abs(hYr - itYr) <= 1)
-                  ? itNorms.some((tn) => hN === tn || hOn === tn)
-                  : false;
+    const norm = (s) => this.normTitle(cleanAniTitle(s));
+    let timedOut = false;
+    let idx = 0;
+    const isStale = () =>
+      timedOut || (reqId !== null && reqId !== this.exploreReqId);
+    const raceAll = (arr) =>
+      Promise.race([
+        Promise.all(arr),
+        new Promise((r) =>
+          setTimeout(() => {
+            timedOut = true;
+            r();
+          }, 4000),
+        ),
+      ]);
+    await raceAll(
+      Array.from({ length: Math.min(5, pending.length) }, () =>
+        (async () => {
+          while (idx < pending.length) {
+            if (isStale()) break;
+            const it = pending[idx++];
+            const idStr = String(it.id);
+            const mType = it.media_type === "movie" ? "movie" : "tv";
+            const rawQ = it.title || it.name || it.romaji || "";
+            const cachedMeta =
+              (this.animeCache && this.animeCache[idStr]) || {};
+            const fmt =
+              it.animeFormat || cachedMeta.animeFormat || it.type || "";
+            const isSpinoffOrSub =
+              ["TV_SHORT", "ONA", "Short"].includes(fmt) ||
+              Boolean(cachedMeta.hasParent) ||
+              this.isAnimeSeasonSequel(rawQ) ||
+              this.isAnimeSeasonSequel(it.romaji || "");
+            const cleanQ = cleanAniTitle(rawQ);
+            const baseQ = getBase(rawQ);
+            const romQ = cleanAniTitle(it.romaji || "");
+            const queries = [
+              ...new Set(
+                (isSpinoffOrSub
+                  ? [cleanQ, romQ]
+                  : [cleanQ, romQ, baseQ]
+                ).filter((q) => q && q.length >= 2),
+              ),
+            ];
+            if (queries.length === 0) continue;
+            const fullNorms = [
+              ...new Set([cleanQ, romQ].map(norm).filter(Boolean)),
+            ];
+            const forbiddenNorms = new Set();
+            (cachedMeta.parentTitles || []).forEach((pt) => {
+              [norm(pt), norm(getBase(pt))].forEach((n) => {
+                if (n && !fullNorms.includes(n)) forbiddenNorms.add(n);
               });
-              if (match) break;
-            }
-            if (match && match.poster_path) {
-              it.poster_path = match.poster_path;
-              if (match.id) it.tmdbId = match.id;
-              if (!this.animeCache) this.animeCache = {};
-              if (!this.animeCache[idStr]) this.animeCache[idStr] = {};
-              this.animeCache[idStr].tmdbPoster = match.poster_path;
-              if (match.id) this.animeCache[idStr].tmdbId = match.id;
-              if (this.isBlocked(match, mType)) {
-                it._blockedByTmdb = true;
-                document
-                  .querySelectorAll(`.poster-card[data-show-id="${idStr}"]`)
-                  .forEach((c) => c.remove());
-              } else if (!timedOut) {
-                swapCardPoster(idStr, match.poster_path);
+            });
+            [rawQ, it.romaji || ""].forEach((t) => {
+              const bn = norm(getBase(t)),
+                fn = norm(cleanAniTitle(t));
+              if (bn && fn && bn !== fn) forbiddenNorms.add(bn);
+            });
+            const subNorms = [rawQ, it.romaji || ""]
+              .map((t) => {
+                const pts = cleanAniTitle(t)
+                  .split(/[:\-–—~]/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                return pts.length > 1 ? norm(pts[pts.length - 1]) : "";
+              })
+              .filter((s) => s.length >= 5);
+            const baseNorm = norm(baseQ);
+            const itYr = parseInt(it.year, 10) || 0;
+            try {
+              let match = null;
+              for (const qStr of queries) {
+                if (isStale()) break;
+                const sig =
+                  reqId !== null && this._exploreAbortCtrl
+                    ? this._exploreAbortCtrl.signal
+                    : null;
+                const res = await this.api(
+                  `/search/${mType}`,
+                  { query: qStr },
+                  tmdbKey,
+                  false,
+                  sig,
+                );
+                if (isStale()) break;
+                const hits = (res && res.results) || [];
+                match = hits.find((h) => {
+                  if (!h || !h.poster_path) return false;
+                  const isAnim =
+                    this.isAnimeItem(h) ||
+                    (Array.isArray(h.genre_ids) &&
+                      h.genre_ids.includes(16) &&
+                      ["JP", "KR", "CN"].some(
+                        (c) =>
+                          (h.origin_country || []).includes(c) ||
+                          h.original_language ===
+                            (c === "JP" ? "ja" : c === "KR" ? "ko" : "zh"),
+                      ));
+                  if (!isAnim) return false;
+                  const hN = norm(h.title || h.name);
+                  const hOn = norm(h.original_title || h.original_name);
+                  const hYr = parseInt(this.getItemYear(h), 10) || 0;
+                  if (itYr && hYr && Math.abs(hYr - itYr) > 2) return false;
+                  if (
+                    !fullNorms.includes(hN) &&
+                    !fullNorms.includes(hOn) &&
+                    (forbiddenNorms.has(hN) || forbiddenNorms.has(hOn))
+                  )
+                    return false;
+                  if (fullNorms.some((tn) => hN === tn || hOn === tn))
+                    return true;
+                  if (isSpinoffOrSub && subNorms.length > 0) {
+                    return (
+                      subNorms.some(
+                        (sn) => hN.endsWith(sn) || hOn.endsWith(sn),
+                      ) &&
+                      [baseNorm, norm(getBase(it.romaji || ""))]
+                        .filter(Boolean)
+                        .some((b) => hN.startsWith(b) || hOn.startsWith(b))
+                    );
+                  }
+                  return (
+                    !isSpinoffOrSub &&
+                    fmt === "TV" &&
+                    (!itYr || !hYr || Math.abs(hYr - itYr) <= 1) &&
+                    Boolean(baseNorm) &&
+                    (hN === baseNorm || hOn === baseNorm)
+                  );
+                });
+                if (match) break;
+              }
+              if (isStale()) break;
+              const cEntry =
+                this.animeCache[idStr] || (this.animeCache[idStr] = {});
+              if (match) {
+                it.poster_path = match.poster_path;
+                if (match.id) it.tmdbId = cEntry.tmdbId = match.id;
+                cEntry.tmdbPoster = match.poster_path;
+                if (this.isBlocked(match, mType)) removeBlockedCard(it, idStr);
+                else if (!timedOut) swapCardPoster(idStr, match.poster_path);
+              } else {
+                cEntry.tmdbPosterMiss = true;
               }
               this.persistCache("anime");
-            } else {
-              if (!this.animeCache) this.animeCache = {};
-              if (!this.animeCache[idStr]) this.animeCache[idStr] = {};
-              this.animeCache[idStr].tmdbPosterMiss = true;
-              this.persistCache("anime");
-            }
-          } catch (e) {}
-        }),
-      );
-    }
-  },
-  queueAnimePrewarm(items) {
-    return;
-  },
-  processAnimePrewarmQueue() {
-    return;
+            } catch (e) {}
+          }
+        })(),
+      ),
+    );
   },
   aniRateLimitedUntil: 0,
   aniConsec429: 0,
@@ -415,8 +361,6 @@ Object.assign(app, {
   _aniDraining: false,
   _aniLastNetAt: 0,
   _aniLastShowinfoNetAt: 0,
-  jikanCache: {},
-  jikanCooldownUntil: 0,
   makeAniCacheKey(query, variables = {}) {
     const cleanQ = (query || "").replace(/\s+/g, " ").trim();
     let h1 = 2166136261;
@@ -450,7 +394,6 @@ Object.assign(app, {
   },
   enqueueAniNet(fn, priority = "high", isCancelled = null) {
     return new Promise((resolve) => {
-      if (!this._aniQueue) this._aniQueue = [];
       const job = { fn, resolve, priority, isCancelled };
       if (priority === "high") {
         const idx = this._aniQueue.findIndex((j) => j.priority !== "high");
@@ -510,10 +453,8 @@ Object.assign(app, {
     return true;
   },
   isAniCached(query, variables = {}) {
-    if (!this.aniCache) return false;
-    const cacheKey = this.makeAniCacheKey(query, variables);
     return Boolean(
-      this.aniCache && this.aniCache[cacheKey] && this.aniCache[cacheKey].data,
+      this.aniCache?.[this.makeAniCacheKey(query, variables)]?.data,
     );
   },
   async aniApi(query, variables = {}, forceRefresh = false, opts = {}) {
@@ -561,9 +502,9 @@ Object.assign(app, {
             if (opts?.isCancelled && ctrl) {
               const startAt = Date.now();
               cancelPoll = setInterval(() => {
-                if (Date.now() - startAt >= 1500 && opts.isCancelled())
+                if (Date.now() - startAt >= 450 && opts.isCancelled())
                   ctrl.abort();
-              }, 350);
+              }, 200);
             }
             try {
               const reqOpts = {
@@ -612,21 +553,38 @@ Object.assign(app, {
       );
     });
   },
+  getSeasonNameByMonth(mo) {
+    return mo >= 1 && mo <= 12
+      ? ["Winter", "Spring", "Summer", "Fall"][Math.floor((mo - 1) / 3)]
+      : "";
+  },
   resolveAnimeSeason(media) {
     if (!media) return null;
     if (media.season) return media.season;
     const mo =
       media.startDate?.month ||
       (typeof media.month === "number" ? media.month : null);
-    if (mo >= 1 && mo <= 3) return "WINTER";
-    if (mo >= 4 && mo <= 6) return "SPRING";
-    if (mo >= 7 && mo <= 9) return "SUMMER";
-    if (mo >= 10 && mo <= 12) return "FALL";
-    return null;
+    return this.getSeasonNameByMonth(mo).toUpperCase() || null;
+  },
+  _toAniChainNode(n, season, extra = {}) {
+    return {
+      id: n.id,
+      idMal: n.idMal || n.id,
+      episodes: n.episodes || null,
+      format: n.format,
+      season,
+      broadcastSeason: n.season || this.resolveAnimeSeason(n) || null,
+      startDate: n.startDate || null,
+      title: n.title || null,
+      poster_path:
+        this.getAniCover(n.coverImage) ||
+        this.animeCache?.[`ani_${n.id}`]?.poster_path ||
+        "",
+      ...extra,
+    };
   },
   seedAniMediaCache(m) {
     if (!m || !m.id) return null;
-    if (!this.animeCache) this.animeCache = {};
     const studios = (m.studios?.nodes || [])
       .filter((s) => s?.isAnimationStudio)
       .map((s) => s.name);
@@ -653,11 +611,7 @@ Object.assign(app, {
     entry.hasParent = pEdges.length > 0;
     entry.parentTitles = [];
     pEdges.forEach((e) => {
-      const nt = e?.node?.title;
-      if (nt)
-        [nt.english, nt.romaji, nt.userPreferred]
-          .filter(Boolean)
-          .forEach((t) => entry.parentTitles.push(t));
+      _aniTitles(e?.node?.title).forEach((t) => entry.parentTitles.push(t));
     });
     const tvSeq = edges.filter(
       (e) =>
@@ -670,47 +624,19 @@ Object.assign(app, {
         (e) => e.node?.episodes && (e.node?.title || e.node?.startDate),
       )
     ) {
-      const chain = [
-        {
-          id: m.id,
-          idMal: m.idMal || m.id,
-          episodes: m.episodes || null,
-          format: m.format,
-          season: 1,
-          broadcastSeason: m.season || this.resolveAnimeSeason(m) || null,
-          startDate: m.startDate || null,
-          title: m.title || null,
-          poster_path: this.getAniCover(m.coverImage) || "",
-        },
-      ];
+      const chain = [this._toAniChainNode(m, 1)];
       let curS = 1;
-      tvSeq.sort(
-        (a, b) =>
-          (a.node?.startDate?.year || 0) - (b.node?.startDate?.year || 0),
-      );
+      tvSeq.sort(_byAniYr);
       tvSeq.forEach((e) => {
-        const n = e.node;
-        if (!n || n.status === "CANCELLED") return;
-        curS++;
-        chain.push({
-          id: n.id,
-          idMal: n.idMal || n.id,
-          episodes: n.episodes || null,
-          format: n.format,
-          season: curS,
-          broadcastSeason: n.season || this.resolveAnimeSeason(n) || null,
-          startDate: n.startDate || null,
-          title: n.title || null,
-          poster_path: this.getAniCover(n.coverImage) || "",
-        });
+        if (e.node && e.node.status !== "CANCELLED")
+          chain.push(this._toAniChainNode(e.node, ++curS));
       });
       if (chain.length > 1) entry.sequelChain = chain;
     }
-    this.animeCache["ani_" + m.id] = Object.assign(
+    return (this.animeCache["ani_" + m.id] = Object.assign(
       this.animeCache["ani_" + m.id] || {},
       entry,
-    );
-    return entry;
+    ));
   },
   async resolveAniStudioStaffIds(
     aniStudioIds,
@@ -722,7 +648,7 @@ Object.assign(app, {
       (!aniStaffIds || aniStaffIds.length === 0)
     )
       return null;
-    const cacheKey = `st_sf_v3_${(aniStudioIds || []).join(",")}_${(aniStaffIds || []).join(",")}_${this.aniStaffRoleFilter || "all"}`;
+    const cacheKey = `st_sf_v4_${(aniStudioIds || []).join(",")}_${(aniStaffIds || []).join(",")}`;
     if (this.animeCache) {
       const c = this.lruGet(this.animeCache, cacheKey);
       if (c) return c;
@@ -733,9 +659,11 @@ Object.assign(app, {
     const idSets = [];
     if (aniStudioIds && aniStudioIds.length > 0) {
       if (aborted()) return null;
+      const stNodeFields =
+        "id title { romaji english userPreferred } relations { edges { relationType node { id format title { romaji english userPreferred } } } }";
       let stFields = "";
       for (let p = 1; p <= 8; p++) {
-        stFields += ` m${p}: media(page: ${p}, perPage: 25, sort: [POPULARITY_DESC]) { nodes { id title { romaji english userPreferred } relations { edges { relationType node { id format title { romaji english userPreferred } } } } } }`;
+        stFields += ` m${p}: media(page: ${p}, perPage: 25, sort: [POPULARITY_DESC]) { nodes { ${stNodeFields} } }`;
       }
       const stGql = `query ($ids: [Int]) { Page(page: 1, perPage: 25) { studios(id_in: $ids) { id${stFields} } } }`;
       const stRes = await this.aniApi(
@@ -748,8 +676,7 @@ Object.assign(app, {
       const stSet = new Set();
       let pQueue = [];
       const getBases = (tObj) =>
-        [tObj?.english, tObj?.romaji, tObj?.userPreferred]
-          .filter(Boolean)
+        _aniTitles(tObj)
           .map((t) => this.normTitle(this.getAnimeBaseTitle(t)))
           .filter((b) => b && b.length >= 3);
       const collectPrequels = (nodes) => {
@@ -777,18 +704,13 @@ Object.assign(app, {
         });
       };
       (stRes?.data?.Page?.studios || []).forEach((st) => {
-        const allNodes = [];
-        for (let p = 1; p <= 8; p++) {
-          if (Array.isArray(st?.[`m${p}`]?.nodes))
-            allNodes.push(...st[`m${p}`].nodes);
-        }
-        collectPrequels(allNodes);
+        for (let p = 1; p <= 8; p++) collectPrequels(st?.[`m${p}`]?.nodes);
       });
       for (let hop = 0; hop < 4 && pQueue.length > 0; hop++) {
         if (aborted()) return null;
         const batch = [...new Set(pQueue)].slice(0, 50);
         pQueue = [];
-        const pGql = `query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids, type: ANIME) { id title { romaji english userPreferred } relations { edges { relationType node { id format title { romaji english userPreferred } } } } } } }`;
+        const pGql = `query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids, type: ANIME) { ${stNodeFields} } } }`;
         const pRes = await this.aniApi(pGql, { ids: batch }, false, aniOpts);
         if (aborted()) return null;
         collectPrequels(pRes?.data?.Page?.media);
@@ -807,13 +729,7 @@ Object.assign(app, {
       });
       if (missingIds.length > 0) {
         const staffAccum = new Map();
-        missingIds.forEach((id) =>
-          staffAccum.set(id, {
-            main: new Set(),
-            other: new Set(),
-            all: new Set(),
-          }),
-        );
+        missingIds.forEach((id) => staffAccum.set(id, new Set()));
         let currentStart = 1;
         const batchCount = 8;
         const maxBatches = 3;
@@ -825,7 +741,7 @@ Object.assign(app, {
               " staffMedia(page: 1, perPage: 25, sort: [POPULARITY_DESC]) { nodes { id } }";
           for (let i = 0; i < batchCount; i++) {
             const p = currentStart + i;
-            fields += ` m${p}: characterMedia(page: ${p}, perPage: 25, sort: [POPULARITY_DESC]) { pageInfo { hasNextPage } edges { characterRole node { id } } }`;
+            fields += ` m${p}: characterMedia(page: ${p}, perPage: 25, sort: [POPULARITY_DESC]) { pageInfo { hasNextPage } edges { node { id } } }`;
           }
           const sfGql = `query ($ids: [Int]) { Page(page: 1, perPage: 25) { staff(id_in: $ids) { id${fields} } } }`;
           const sfRes = await this.aniApi(
@@ -844,28 +760,16 @@ Object.assign(app, {
           staffList.forEach((sf) => {
             const acc = staffAccum.get(sf.id);
             if (!acc) return;
-            if (sf.staffMedia?.nodes) {
+            if (sf.staffMedia?.nodes)
               sf.staffMedia.nodes.forEach((n) => {
-                if (n?.id) {
-                  acc.all.add(n.id);
-                  acc.other.add(n.id);
-                }
+                if (n?.id) acc.add(n.id);
               });
-            }
             for (let i = 0; i < batchCount; i++) {
-              const p = currentStart + i;
-              const m = sf[`m${p}`];
+              const m = sf[`m${currentStart + i}`];
               if (!m) continue;
               if (m.pageInfo?.hasNextPage) anyHasNext = true;
               (m.edges || []).forEach((e) => {
-                if (!e.node?.id) return;
-                acc.all.add(e.node.id);
-                if (e.characterRole === "MAIN") acc.main.add(e.node.id);
-                else if (
-                  e.characterRole === "SUPPORTING" ||
-                  e.characterRole === "BACKGROUND"
-                )
-                  acc.other.add(e.node.id);
+                if (e.node?.id) acc.add(e.node.id);
               });
             }
           });
@@ -874,27 +778,13 @@ Object.assign(app, {
         }
         missingIds.forEach((id) => {
           const acc = staffAccum.get(id);
-          const data = {
-            main: acc ? Array.from(acc.main) : [],
-            other: acc ? Array.from(acc.other) : [],
-            all: acc ? Array.from(acc.all) : [],
-          };
+          const data = acc ? Array.from(acc) : [];
           staffRolesMap.set(id, data);
-          if (!this.animeCache) this.animeCache = {};
           this.lruSet(this.animeCache, "sf_roles_" + id, data, "anime");
         });
       }
-      const role = this.aniStaffRoleFilter;
       aniStaffIds.forEach((id) => {
-        const d = staffRolesMap.get(id);
-        const arr = d
-          ? role === "main"
-            ? d.main
-            : role === "other"
-              ? d.other
-              : d.all
-          : [];
-        idSets.push(new Set(arr));
+        idSets.push(new Set(staffRolesMap.get(id) || []));
       });
     }
     let result = null;
@@ -904,7 +794,6 @@ Object.assign(app, {
         idSets.every((s) => s.has(id)),
       );
     if (Array.isArray(result) && result.length > 0) {
-      if (!this.animeCache) this.animeCache = {};
       this.lruSet(this.animeCache, cacheKey, result, "anime");
     }
     return result;
@@ -1019,7 +908,6 @@ Object.assign(app, {
     const isMovie = item.media_type === "movie" || item.type === "movie";
     const sNum = isMovie ? null : parseInt(season) || 1;
     const cacheKey = isMovie ? String(item.id) : `${item.id}_s${sNum}`;
-    if (!this.animeCache) this.animeCache = {};
     const cachedEntry = this.animeCache[cacheKey];
     if (
       !forceFresh &&
@@ -1037,122 +925,108 @@ Object.assign(app, {
       }
     }
     return this._runInFlight("animeInFlight", cacheKey, async () => {
+      const validSeasons = (item.seasons || []).filter((s) =>
+        this.isSeasonAired(s),
+      );
+      const tIdx = validSeasons.findIndex((s) => s.season_number === sNum);
+      const returnS1Offset = (s1, fallbackChain) => {
+        let epOff = 0;
+        for (let i = 1; i <= tIdx; i++)
+          epOff += validSeasons[i - 1].episode_count || 0;
+        const resInfo = {
+          ...s1,
+          epOffset: epOff,
+          sequelChain: s1.sequelChain || fallbackChain,
+        };
+        this.animeCache[cacheKey] = resInfo;
+        this.persistCache("anime");
+        return resInfo;
+      };
       if (!isMovie && sNum > 1) {
         const s1Info =
           this.animeCache[`${item.id}_s1`] ||
           (await this.fetchAnimeInfo(item, 1));
-        if (s1Info) {
-          const validS = (item.seasons || []).filter((s) =>
-            this.isSeasonAired(s),
-          );
-          const tIdx = validS.findIndex((s) => s.season_number === sNum);
-          if (tIdx > 0 && validS.length > 1) {
-            if (!s1Info.sequelChain || s1Info.sequelChain.length <= 1) {
-              let epOff = 0;
-              for (let i = 1; i <= tIdx; i++)
-                epOff += validS[i - 1].episode_count || 0;
-              const resInfo = {
-                ...s1Info,
-                aniId: s1Info.aniId,
-                malId: s1Info.malId,
-                animeFormat: s1Info.animeFormat,
-                epOffset: epOff,
-                sequelChain: s1Info.sequelChain || [s1Info],
-              };
-              this.animeCache[cacheKey] = resInfo;
-              this.persistCache("anime");
-              return resInfo;
-            }
-            let cIdx = 0,
-              epOff = 0;
-            for (let i = 1; i <= tIdx; i++) {
-              const prevEps = validS[i - 1].episode_count || 0;
-              const sYr = parseInt(
-                (validS[i].air_date || "").substring(0, 4),
-                10,
-              );
-              const curEntry = s1Info.sequelChain?.[cIdx] || s1Info;
-              const isReleasing =
-                curEntry?.status === "RELEASING" ||
-                s1Info.status === "RELEASING";
-              const curLimit =
-                isReleasing && !curEntry?.episodes
-                  ? Infinity
-                  : curEntry?.episodes || null;
-              const nextSeq = (s1Info.sequelChain || [])
-                .slice(cIdx + 1)
-                .find((c) => !c._isSpecial && c.format !== "MOVIE");
-              const nextSeqYr = nextSeq?.startDate?.year || null;
-              const reachedNextSeq = Boolean(
-                nextSeqYr && sYr && sYr >= nextSeqYr,
-              );
-              const yMatch = sYr
-                ? (s1Info.sequelChain || []).findIndex(
-                    (c, idx) =>
-                      idx > cIdx &&
-                      !c._isSpecial &&
-                      c.format !== "MOVIE" &&
-                      c.startDate?.year === sYr,
-                  )
-                : -1;
-              if (curLimit && epOff + prevEps < curLimit && !reachedNextSeq) {
-                epOff += prevEps;
-              } else if (yMatch !== -1) {
-                cIdx = yMatch;
-                epOff = 0;
-              } else if (
-                s1Info.sequelChain &&
-                cIdx + 1 < s1Info.sequelChain.length
-              ) {
-                let nextTvIdx = cIdx + 1;
-                while (
-                  nextTvIdx < s1Info.sequelChain.length &&
-                  (s1Info.sequelChain[nextTvIdx]._isSpecial ||
-                    s1Info.sequelChain[nextTvIdx].format === "MOVIE")
+        if (s1Info && tIdx > 0 && validSeasons.length > 1) {
+          const chain = s1Info.sequelChain;
+          if (!chain || chain.length <= 1)
+            return returnS1Offset(s1Info, [s1Info]);
+          let cIdx = 0,
+            epOff = 0;
+          for (let i = 1; i <= tIdx; i++) {
+            const prevEps = validSeasons[i - 1].episode_count || 0;
+            const sYr = parseInt(
+              (validSeasons[i].air_date || "").substring(0, 4),
+              10,
+            );
+            const curEntry = chain[cIdx] || s1Info;
+            const isReleasing =
+              curEntry?.status === "RELEASING" || s1Info.status === "RELEASING";
+            const curLimit =
+              isReleasing && !curEntry?.episodes
+                ? Infinity
+                : curEntry?.episodes || null;
+            const nextSeq = chain
+              .slice(cIdx + 1)
+              .find((c) => !c._isSpecial && c.format !== "MOVIE");
+            const nextSeqYr = nextSeq?.startDate?.year || null;
+            const reachedNextSeq = Boolean(
+              nextSeqYr && sYr && sYr >= nextSeqYr,
+            );
+            const yMatch = sYr
+              ? chain.findIndex(
+                  (c, idx) =>
+                    idx > cIdx &&
+                    !c._isSpecial &&
+                    c.format !== "MOVIE" &&
+                    c.startDate?.year === sYr,
                 )
-                  nextTvIdx++;
-                if (nextTvIdx < s1Info.sequelChain.length) {
-                  cIdx = nextTvIdx;
-                  epOff = 0;
-                } else {
-                  cIdx = -1;
-                  break;
-                }
+              : -1;
+            if (curLimit && epOff + prevEps < curLimit && !reachedNextSeq) {
+              epOff += prevEps;
+            } else if (yMatch !== -1) {
+              cIdx = yMatch;
+              epOff = 0;
+            } else if (cIdx + 1 < chain.length) {
+              let nextTvIdx = cIdx + 1;
+              while (
+                nextTvIdx < chain.length &&
+                (chain[nextTvIdx]._isSpecial ||
+                  chain[nextTvIdx].format === "MOVIE")
+              )
+                nextTvIdx++;
+              if (nextTvIdx < chain.length) {
+                cIdx = nextTvIdx;
+                epOff = 0;
               } else {
                 cIdx = -1;
                 break;
               }
+            } else {
+              cIdx = -1;
+              break;
             }
-            if (cIdx >= 0) {
-              const entry = s1Info.sequelChain?.[cIdx] || s1Info;
-              const remainingChain =
-                s1Info.sequelChain && s1Info.sequelChain.length > 0
-                  ? s1Info.sequelChain.slice(cIdx)
-                  : [entry];
-              const resInfo = {
-                ...s1Info,
-                aniId: entry.id,
-                malId: entry.idMal || entry.id,
-                animeFormat: entry.format || s1Info.animeFormat,
-                epOffset: epOff,
-                sequelChain: remainingChain,
-              };
-              this.animeCache[cacheKey] = resInfo;
-              this.persistCache("anime");
-              return resInfo;
-            }
+          }
+          if (cIdx >= 0) {
+            const entry = chain[cIdx] || s1Info;
+            const resInfo = {
+              ...s1Info,
+              aniId: entry.id,
+              malId: entry.idMal || entry.id,
+              animeFormat: entry.format || s1Info.animeFormat,
+              epOffset: epOff,
+              sequelChain: chain.slice(cIdx),
+            };
+            this.animeCache[cacheKey] = resInfo;
+            this.persistCache("anime");
+            return resInfo;
           }
         }
       }
-      const cleanText = (str) =>
-        (str || "")
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .trim();
+      const norm = (s) => this.normTitle(s);
       const rawTitle = item.name || item.title || "";
       const rawOrig = item.original_name || item.original_title || "";
-      const baseTitle = cleanText(rawTitle);
-      const origTitle = cleanText(rawOrig);
+      const baseTitle = _stripDiacritics(rawTitle);
+      const origTitle = _stripDiacritics(rawOrig);
       if (!baseTitle && !origTitle) return null;
       let animeFormat = isMovie ? "MOVIE" : "TV";
       const queries = [];
@@ -1160,56 +1034,59 @@ Object.assign(app, {
         this.getTmdbRomaji(item) ||
         this.animeCache[String(item.id)]?.romaji ||
         "";
-      if (isMovie) {
+      const curSObj =
+        !isMovie && sNum > 1
+          ? (item.seasons || []).find((s) => s.season_number === sNum)
+          : null;
+      const roman = {
+        2: "II",
+        3: "III",
+        4: "IV",
+        5: "V",
+        6: "VI",
+        7: "VII",
+        8: "VIII",
+      };
+      const addSVar = (addFn, pfx, withShort = false) => {
+        if (!pfx) return;
+        const shortT = withShort ? pfx.split(/[:\-]/)[0].trim() : "";
+        addFn(`${pfx} Season ${sNum}`);
+        if (shortT && shortT !== pfx) addFn(`${shortT} Season ${sNum}`);
+        addFn(`${pfx} ${sNum}`);
+        if (roman[sNum]) {
+          addFn(`${pfx} ${roman[sNum]}`);
+          if (shortT && shortT !== pfx) addFn(`${shortT} ${roman[sNum]}`);
+        }
+      };
+      if (isMovie || sNum <= 1) {
         if (baseTitle) {
           queries.push(baseTitle);
-          const stripped = baseTitle
-            .replace(/\s*[:\-]\s*the\s+movie$/i, "")
-            .replace(/\s+the\s+movie$/i, "")
-            .trim();
-          if (stripped && stripped !== baseTitle) queries.push(stripped);
+          if (isMovie) {
+            const stripped = baseTitle
+              .replace(/\s*[:\-]\s*the\s+movie$/i, "")
+              .replace(/\s+the\s+movie$/i, "")
+              .trim();
+            if (stripped && stripped !== baseTitle) queries.push(stripped);
+          }
         }
-        if (romajiAlt) queries.push(cleanText(romajiAlt));
-        if (origTitle && origTitle !== baseTitle) queries.push(origTitle);
-      } else if (sNum <= 1) {
-        if (baseTitle) queries.push(baseTitle);
-        if (romajiAlt && romajiAlt !== baseTitle)
-          queries.push(cleanText(romajiAlt));
+        if (romajiAlt && (isMovie || romajiAlt !== baseTitle))
+          queries.push(_stripDiacritics(romajiAlt));
         if (origTitle && origTitle !== baseTitle) queries.push(origTitle);
       } else {
-        const sObj = (item.seasons || []).find((s) => s.season_number === sNum);
-        const sName = sObj ? cleanText(sObj.name) : "";
-        const roman = {
-          2: "II",
-          3: "III",
-          4: "IV",
-          5: "V",
-          6: "VI",
-          7: "VII",
-          8: "VIII",
-        };
+        const sName = curSObj ? _stripDiacritics(curSObj.name) : "";
         const shortTitle = baseTitle.split(/[:\-]/)[0].trim();
+        const pushQ = (q) => queries.push(q);
         if (sName && !/^season\s+\d+$/i.test(sName)) {
           queries.push(`${baseTitle} ${sName}`);
           if (shortTitle && shortTitle !== baseTitle)
             queries.push(`${shortTitle} ${sName}`);
           queries.push(sName);
         }
-        queries.push(`${baseTitle} Season ${sNum}`);
-        if (shortTitle && shortTitle !== baseTitle)
-          queries.push(`${shortTitle} Season ${sNum}`);
-        queries.push(`${baseTitle} ${sNum}`);
-        if (roman[sNum]) {
-          queries.push(`${baseTitle} ${roman[sNum]}`);
-          if (shortTitle && shortTitle !== baseTitle)
-            queries.push(`${shortTitle} ${roman[sNum]}`);
-        }
+        addSVar(pushQ, baseTitle, true);
         if (romajiAlt && romajiAlt !== baseTitle) {
           if (sName && !/^season\s+\d+$/i.test(sName))
             queries.push(`${romajiAlt} ${sName}`);
-          queries.push(`${romajiAlt} Season ${sNum}`);
-          queries.push(`${romajiAlt} ${sNum}`);
-          if (roman[sNum]) queries.push(`${romajiAlt} ${roman[sNum]}`);
+          addSVar(pushQ, romajiAlt);
         }
         if (origTitle) {
           queries.push(`${origTitle} Season ${sNum}`);
@@ -1217,10 +1094,6 @@ Object.assign(app, {
         }
       }
       const searchQueries = [...new Set(queries.filter(Boolean))];
-      const curSObj =
-        !isMovie && sNum > 1
-          ? (item.seasons || []).find((s) => s.season_number === sNum)
-          : null;
       const sAirDate =
         !isMovie && sNum > 1
           ? curSObj?.air_date
@@ -1232,39 +1105,18 @@ Object.assign(app, {
       const targetMonth = sAirDate
         ? parseInt(sAirDate.substring(5, 7), 10)
         : null;
-      const norm = (s) =>
-        (s || "")
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, "");
       const targetNorms = new Set();
-      const roman = {
-        2: "II",
-        3: "III",
-        4: "IV",
-        5: "V",
-        6: "VI",
-        7: "VII",
-        8: "VIII",
-      };
+      const addTN = (s) => targetNorms.add(norm(s));
       if (!isMovie && sNum > 1) {
-        if (curSObj?.name) targetNorms.add(norm(curSObj.name));
-        targetNorms.add(norm(`${baseTitle} Season ${sNum}`));
-        targetNorms.add(norm(`${baseTitle} ${sNum}`));
-        if (roman[sNum]) targetNorms.add(norm(`${baseTitle} ${roman[sNum]}`));
-        if (romajiAlt) {
-          targetNorms.add(norm(`${romajiAlt} Season ${sNum}`));
-          targetNorms.add(norm(`${romajiAlt} ${sNum}`));
-          if (roman[sNum]) targetNorms.add(norm(`${romajiAlt} ${roman[sNum]}`));
-        }
+        if (curSObj?.name) addTN(curSObj.name);
+        addSVar(addTN, baseTitle);
+        if (romajiAlt) addSVar(addTN, romajiAlt);
       } else {
         [rawTitle, baseTitle, origTitle, romajiAlt]
           .filter(Boolean)
-          .forEach((t) => targetNorms.add(norm(t)));
+          .forEach(addTN);
         const shortBase = baseTitle.split(/[:\-–—~]/)[0].trim();
-        if (shortBase && shortBase !== baseTitle)
-          targetNorms.add(norm(shortBase));
+        if (shortBase && shortBase !== baseTitle) addTN(shortBase);
       }
       (
         item.alternative_titles?.results ||
@@ -1297,7 +1149,7 @@ Object.assign(app, {
             formats && formats.length
               ? `, format_in: [${formats.join(",")}]`
               : "";
-          const query = `query ($s: String) { Page(page: 1, perPage: 10) { media(search: $s, sort: [SEARCH_MATCH, POPULARITY_DESC], type: ANIME${fmtParam}) { id idMal format status season seasonYear genres studios(isMain: true) { nodes { name isAnimationStudio } } startDate { year month day } title { romaji english native userPreferred } coverImage { extraLarge large } synonyms episodes relations { edges { relationType node { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes season seasonYear startDate { year month day } title { romaji english native userPreferred } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } } } } } } } } } }`;
+          const query = `query ($s: String) { Page(page: 1, perPage: 10) { media(search: $s, sort: [SEARCH_MATCH, POPULARITY_DESC], type: ANIME${fmtParam}) { ${_ANI_BASE} title { native } ${_ANI_ST} genres synonyms ${_ANI_REL2} } } }`;
           const d = await this.aniApi(query, { s: searchStr });
           const list = d?.data?.Page?.media || [];
           if (list.length === 0) return null;
@@ -1307,14 +1159,9 @@ Object.assign(app, {
               : list;
           if (filteredList.length === 0) return null;
           const scored = filteredList.map((m) => {
-            const mNorms = [
-              m.title?.english,
-              m.title?.romaji,
-              m.title?.userPreferred,
-              ...(m.synonyms || []),
-            ]
-              .filter(Boolean)
-              .map(norm);
+            const mNorms = [..._aniTitles(m.title), ...(m.synonyms || [])].map(
+              norm,
+            );
             const mNative = (m.title?.native || "").trim();
             const cleanJp = (s) =>
               (s || "").replace(/[\s\u3000\p{P}\p{S}]/gu, "").toLowerCase();
@@ -1340,22 +1187,8 @@ Object.assign(app, {
                 const mDiff = Math.abs(targetMonth - mMonth);
                 if (mDiff <= 1) dateScore = 3;
                 else if (
-                  (targetMonth >= 1 &&
-                    targetMonth <= 3 &&
-                    mMonth >= 1 &&
-                    mMonth <= 3) ||
-                  (targetMonth >= 4 &&
-                    targetMonth <= 6 &&
-                    mMonth >= 4 &&
-                    mMonth <= 6) ||
-                  (targetMonth >= 7 &&
-                    targetMonth <= 9 &&
-                    mMonth >= 7 &&
-                    mMonth <= 9) ||
-                  (targetMonth >= 10 &&
-                    targetMonth <= 12 &&
-                    mMonth >= 10 &&
-                    mMonth <= 12)
+                  Math.floor((targetMonth - 1) / 3) ===
+                  Math.floor((mMonth - 1) / 3)
                 )
                   dateScore = 2;
                 else dateScore = 1;
@@ -1369,24 +1202,19 @@ Object.assign(app, {
                 if (Math.abs(totalT - totalM) <= 2) dateScore = 1;
               }
             }
-            const hasTvPrequel =
+            const checkSeq =
               !isMovie &&
               sNum <= 1 &&
-              !(hasExactTitle && yearDiff !== null && yearDiff <= 1) &&
-              (m.relations?.edges || []).some(
-                (e) =>
-                  (e.relationType === "PREQUEL" ||
-                    e.relationType === "PARENT") &&
-                  ["TV", "TV_SHORT", "ONA"].includes(e.node?.format),
-              );
+              !(hasExactTitle && yearDiff !== null && yearDiff <= 1);
             const isSeasonSequel =
-              !isMovie &&
-              sNum <= 1 &&
-              !(hasExactTitle && yearDiff !== null && yearDiff <= 1) &&
-              (this.isAnimeSeasonSequel(
-                m.title?.english || m.title?.romaji || m.title?.userPreferred,
-              ) ||
-                hasTvPrequel);
+              checkSeq &&
+              (this.isAnimeSeasonSequel(_aniTitle(m.title)) ||
+                (m.relations?.edges || []).some(
+                  (e) =>
+                    (e.relationType === "PREQUEL" ||
+                      e.relationType === "PARENT") &&
+                    ["TV", "TV_SHORT", "ONA"].includes(e.node?.format),
+                ));
             const hasLineagePrequel =
               !isMovie &&
               sNum > 1 &&
@@ -1396,14 +1224,11 @@ Object.assign(app, {
                     e.relationType === "PARENT") &&
                   usedAniIds.has(e.node?.id),
               );
+            const baseNorm = norm(baseTitle);
             const hasPunctuationMatch =
               !isMovie &&
               sNum > 1 &&
-              Boolean(
-                norm(baseTitle) &&
-                mNorms.includes(norm(baseTitle)) &&
-                (dateScore >= 1 || yearDiff === 0),
-              );
+              Boolean(baseNorm && mNorms.includes(baseNorm) && dateScore >= 1);
             let score = 0;
             if (fmtMatches) score += 50;
             if (hasLineagePrequel) score += 100;
@@ -1413,7 +1238,7 @@ Object.assign(app, {
             score += dateScore * 15;
             if (isSeasonSequel) score -= 150;
             if (yearDiff !== null && yearDiff > 3) score -= 50;
-            return { m, score, fmtMatches, yearDiff, hasExactTitle };
+            return { m, score, fmtMatches, yearDiff };
           });
           scored.sort((a, b) => b.score - a.score);
           if (scored.length > 0 && scored[0].score >= 45) return scored[0].m;
@@ -1493,25 +1318,15 @@ Object.assign(app, {
         } catch (e) {}
       }
       if (!media && !this.isAniRateLimited()) {
-        const qPass1 = searchQueries.slice(0, 4);
-        const qPass2 = searchQueries.slice(0, 2);
-        const qPass3 = searchQueries.slice(0, 2);
-        for (const qStr of qPass1) {
-          if (this.isAniRateLimited()) break;
-          media = await queryAniList(qStr, targetFormats, false);
-          if (media) break;
-        }
-        if (!media && !this.isAniRateLimited()) {
-          for (const qStr of qPass2) {
+        for (const [qs, fmts, loose] of [
+          [searchQueries.slice(0, 4), targetFormats, false],
+          [searchQueries.slice(0, 2), null, false],
+          [searchQueries.slice(0, 2), targetFormats, true],
+        ]) {
+          if (media || this.isAniRateLimited()) break;
+          for (const qStr of qs) {
             if (this.isAniRateLimited()) break;
-            media = await queryAniList(qStr, null, false);
-            if (media) break;
-          }
-        }
-        if (!media && !this.isAniRateLimited()) {
-          for (const qStr of qPass3) {
-            if (this.isAniRateLimited()) break;
-            media = await queryAniList(qStr, targetFormats, true);
+            media = await queryAniList(qStr, fmts, loose);
             if (media) break;
           }
         }
@@ -1519,23 +1334,27 @@ Object.assign(app, {
       let sequelChain = [];
       const studioSet = new Set();
       let chainAborted = false;
+      const addStudios = (n) =>
+        (n?.studios?.nodes || []).forEach((st) => {
+          if (st?.name && st.isAnimationStudio) studioSet.add(st.name);
+        });
+      const hydrateEntry = (entry, fn) => {
+        if (!entry || !fn) return;
+        if (fn.episodes) entry.episodes = fn.episodes;
+        if (fn.startDate) entry.startDate = fn.startDate;
+        if (!entry.poster_path && fn.coverImage)
+          entry.poster_path = this.getAniCover(fn.coverImage) || "";
+        addStudios(fn);
+      };
       if (media) {
         aniId = media.id;
         malId = media.idMal || media.id;
         if (media.format) animeFormat = media.format;
         if (media.title?.romaji) romajiTitle = media.title.romaji;
-        (media.studios?.nodes || []).forEach((st) => {
-          if (st?.name && st.isAnimationStudio) studioSet.add(st.name);
-        });
+        addStudios(media);
         if (!isMovie) {
           const parseSeasonNum = (titleObj, prevS) => {
-            const full = [
-              titleObj?.english,
-              titleObj?.romaji,
-              titleObj?.userPreferred,
-            ]
-              .filter(Boolean)
-              .join(" ");
+            const full = _aniTitles(titleObj).join(" ");
             const sM = full.match(/(?:season|series)\s*(\d+)/i);
             if (sM) return parseInt(sM[1], 10);
             const ordM = full.match(/(\d+)(?:st|nd|rd|th)\s*season/i);
@@ -1554,43 +1373,24 @@ Object.assign(app, {
               };
               if (rMap[romM[1]]) return rMap[romM[1]];
             }
-            const isPartOrCour =
-              /\b(?:part\s*[2-9]|cour\s*[2-9]|[2-9](?:nd|rd|th)\s*cour)\b/i.test(
-                full,
-              );
-            if (isPartOrCour) return prevS;
-            return prevS + 1;
+            return /\b(?:part\s*[2-9]|cour\s*[2-9]|[2-9](?:nd|rd|th)\s*cour)\b/i.test(
+              full,
+            )
+              ? prevS
+              : prevS + 1;
           };
           let curSeasonNum = 1;
-          sequelChain.push({
-            id: media.id,
-            idMal: media.idMal || media.id,
-            episodes: media.episodes,
-            format: media.format,
-            season: curSeasonNum,
-            broadcastSeason:
-              media.season || this.resolveAnimeSeason(media) || null,
-            startDate: media.startDate,
-            title: media.title,
-            poster_path:
-              this.getAniCover(media.coverImage) ||
-              this.animeCache?.[`ani_${media.id}`]?.poster_path ||
-              "",
-          });
+          sequelChain.push(this._toAniChainNode(media, curSeasonNum));
           if (!(media.status === "RELEASING" && !media.episodes)) {
             const queue = [{ node: media, bridgeDepth: 0 }];
             const visited = new Set([media.id]);
             let steps = 0;
-            const validTmdbS = !isMovie
-              ? (item.seasons || []).filter((s) => this.isSeasonAired(s))
-              : [];
-            const s0EpCount = !isMovie
-              ? (item.seasons || []).find((s) => s.season_number === 0)
-                  ?.episode_count || 0
-              : 0;
+            const s0EpCount =
+              (item.seasons || []).find((s) => s.season_number === 0)
+                ?.episode_count || 0;
             const tmdbEpLimit =
-              !isMovie && sNum <= 1
-                ? validTmdbS.reduce(
+              sNum <= 1
+                ? validSeasons.reduce(
                     (sum, s) => sum + (s.episode_count || 0),
                     0,
                   ) + (s0EpCount > 0 ? 15 : 0) ||
@@ -1599,9 +1399,21 @@ Object.assign(app, {
                 : null;
             let aniNetCalls = 0;
             const maxChainNet = 6;
-            const canFetchAni = (q, v) =>
-              this.isAniCached(q, v) ||
-              (!this.isAniRateLimited() && aniNetCalls < maxChainNet);
+            const fetchRelNode = async (mId) => {
+              try {
+                const isC = this.isAniCached(_ANI_REL_Q, { mId });
+                if (
+                  isC ||
+                  (!this.isAniRateLimited() && aniNetCalls < maxChainNet)
+                ) {
+                  if (!isC) aniNetCalls++;
+                  const rD = await this.aniApi(_ANI_REL_Q, { mId });
+                  return rD?.data?.Media || null;
+                }
+                if (this.isAniRateLimited()) chainAborted = true;
+              } catch (e) {}
+              return null;
+            };
             while (queue.length > 0 && steps < 20) {
               if (this.isAniRateLimited()) {
                 chainAborted = true;
@@ -1625,18 +1437,10 @@ Object.assign(app, {
               const bDepth = current.bridgeDepth;
               let edges = cMed.relations?.edges || [];
               if (edges.length === 0 && steps === 1) {
-                try {
-                  const rQ = `query ($mId: Int) { Media(id: $mId) { id idMal format status episodes startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } } } } } }`;
-                  if (canFetchAni(rQ, { mId: cMed.id })) {
-                    if (!this.isAniCached(rQ, { mId: cMed.id })) aniNetCalls++;
-                    const rD = await this.aniApi(rQ, { mId: cMed.id });
-                    if (rD?.data?.Media?.relations?.edges)
-                      edges = rD.data.Media.relations.edges;
-                  } else if (this.isAniRateLimited()) {
-                    chainAborted = true;
-                    break;
-                  }
-                } catch (e) {}
+                const fullRoot = await fetchRelNode(cMed.id);
+                if (fullRoot?.relations?.edges)
+                  edges = fullRoot.relations.edges;
+                if (chainAborted) break;
               }
               const tvSequels = edges.filter(
                 (e) =>
@@ -1645,11 +1449,8 @@ Object.assign(app, {
                   !visited.has(e.node?.id),
               );
               if (tvSequels.length > 0) {
-                tvSequels.sort(
-                  (a, b) =>
-                    (a.node?.startDate?.year || 0) -
-                    (b.node?.startDate?.year || 0),
-                );
+                tvSequels.sort(_byAniYr);
+                const maxFutureYr = new Date().getFullYear() + 2;
                 for (const sEdge of tvSequels) {
                   if (this.isAniRateLimited()) {
                     chainAborted = true;
@@ -1658,73 +1459,23 @@ Object.assign(app, {
                   const sNode = sEdge.node;
                   visited.add(sNode.id);
                   if (sNode.status === "CANCELLED") continue;
-                  if (sNode.status === "NOT_YET_RELEASED") {
-                    if (sNode.startDate?.year) {
-                      const sDate = new Date(
-                        sNode.startDate.year,
-                        (sNode.startDate.month || 1) - 1,
-                        sNode.startDate.day || 1,
-                      );
-                      if (sDate.getFullYear() > new Date().getFullYear() + 2)
-                        continue;
-                    }
-                  }
+                  if (
+                    sNode.status === "NOT_YET_RELEASED" &&
+                    sNode.startDate?.year > maxFutureYr
+                  )
+                    continue;
                   curSeasonNum = parseSeasonNum(sNode.title, curSeasonNum);
-                  const chainEntry = {
-                    id: sNode.id,
-                    idMal: sNode.idMal || sNode.id,
+                  const chainEntry = this._toAniChainNode(sNode, curSeasonNum, {
                     episodes: sNode.episodes || 12,
-                    format: sNode.format,
-                    season: curSeasonNum,
-                    broadcastSeason:
-                      sNode.season || this.resolveAnimeSeason(sNode) || null,
-                    startDate: sNode.startDate,
-                    title: sNode.title,
-                    poster_path:
-                      this.getAniCover(sNode.coverImage) ||
-                      this.animeCache?.[`ani_${sNode.id}`]?.poster_path ||
-                      "",
-                  };
+                  });
                   sequelChain.push(chainEntry);
                   if (sNode.relations?.edges?.length > 0) {
-                    (sNode.studios?.nodes || []).forEach((st) => {
-                      if (st?.name && st.isAnimationStudio)
-                        studioSet.add(st.name);
-                    });
+                    addStudios(sNode);
                     queue.push({ node: sNode, bridgeDepth: 0 });
                   } else {
-                    try {
-                      const rQuery = `query ($mId: Int) { Media(id: $mId) { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } } } } } } } } }`;
-                      if (canFetchAni(rQuery, { mId: sNode.id })) {
-                        if (!this.isAniCached(rQuery, { mId: sNode.id }))
-                          aniNetCalls++;
-                        const rData = await this.aniApi(rQuery, {
-                          mId: sNode.id,
-                        });
-                        const fullNode = rData?.data?.Media;
-                        if (fullNode) {
-                          if (fullNode.episodes)
-                            chainEntry.episodes = fullNode.episodes;
-                          if (fullNode.startDate)
-                            chainEntry.startDate = fullNode.startDate;
-                          if (!chainEntry.poster_path && fullNode.coverImage)
-                            chainEntry.poster_path =
-                              this.getAniCover(fullNode.coverImage) || "";
-                          (fullNode.studios?.nodes || []).forEach((st) => {
-                            if (st?.name && st.isAnimationStudio)
-                              studioSet.add(st.name);
-                          });
-                          queue.push({ node: fullNode, bridgeDepth: 0 });
-                        } else {
-                          queue.push({ node: sNode, bridgeDepth: 0 });
-                        }
-                      } else {
-                        if (this.isAniRateLimited()) chainAborted = true;
-                        queue.push({ node: sNode, bridgeDepth: 0 });
-                      }
-                    } catch (e) {
-                      queue.push({ node: sNode, bridgeDepth: 0 });
-                    }
+                    const fullNode = await fetchRelNode(sNode.id);
+                    hydrateEntry(chainEntry, fullNode);
+                    queue.push({ node: fullNode || sNode, bridgeDepth: 0 });
                   }
                 }
               } else {
@@ -1737,11 +1488,7 @@ Object.assign(app, {
                       ) &&
                       !visited.has(e.node?.id),
                   );
-                  bridgeSequels.sort(
-                    (a, b) =>
-                      (a.node?.startDate?.year || 0) -
-                      (b.node?.startDate?.year || 0),
-                  );
+                  bridgeSequels.sort(_byAniYr);
                   for (const bEdge of bridgeSequels) {
                     if (this.isAniRateLimited()) {
                       chainAborted = true;
@@ -1757,62 +1504,28 @@ Object.assign(app, {
                     let bEntry = null;
                     if (
                       ["SPECIAL", "OVA", "ONA"].includes(bNode.format) &&
-                      bNode.format !== "MOVIE" &&
                       s0EpCount > 0
                     ) {
-                      bEntry = {
-                        id: bNode.id,
-                        idMal: bNode.idMal || bNode.id,
+                      bEntry = this._toAniChainNode(bNode, curSeasonNum, {
                         hasExplicitMal: Boolean(
                           bNode.idMal && bNode.idMal !== bNode.id,
                         ),
                         episodes: bNode.episodes || 1,
-                        format: bNode.format,
-                        season: curSeasonNum,
-                        broadcastSeason:
-                          bNode.season ||
-                          this.resolveAnimeSeason(bNode) ||
-                          null,
-                        startDate: bNode.startDate,
-                        title: bNode.title,
-                        poster_path:
-                          this.getAniCover(bNode.coverImage) ||
-                          this.animeCache?.[`ani_${bNode.id}`]?.poster_path ||
-                          "",
                         _isSpecial: true,
-                      };
+                      });
                       sequelChain.push(bEntry);
                     }
-                    try {
-                      const rQuery = `query ($mId: Int) { Media(id: $mId) { id idMal format status episodes startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } } } } } }`;
-                      if (canFetchAni(rQuery, { mId: bNode.id })) {
-                        if (!this.isAniCached(rQuery, { mId: bNode.id }))
-                          aniNetCalls++;
-                        const rData = await this.aniApi(rQuery, {
-                          mId: bNode.id,
-                        });
-                        const fullB = rData?.data?.Media;
-                        if (fullB) {
-                          if (bEntry) {
-                            if (fullB.idMal) {
-                              bEntry.idMal = fullB.idMal;
-                              bEntry.hasExplicitMal = fullB.idMal !== bEntry.id;
-                            }
-                            if (fullB.episodes)
-                              bEntry.episodes = fullB.episodes;
-                            if (fullB.startDate)
-                              bEntry.startDate = fullB.startDate;
-                            if (!bEntry.poster_path && fullB.coverImage)
-                              bEntry.poster_path =
-                                this.getAniCover(fullB.coverImage) || "";
-                          }
-                          queue.push({ node: fullB, bridgeDepth: bDepth + 1 });
+                    const fullB = await fetchRelNode(bNode.id);
+                    if (fullB) {
+                      if (bEntry) {
+                        if (fullB.idMal) {
+                          bEntry.idMal = fullB.idMal;
+                          bEntry.hasExplicitMal = fullB.idMal !== bEntry.id;
                         }
-                      } else if (this.isAniRateLimited()) {
-                        chainAborted = true;
-                        break;
+                        hydrateEntry(bEntry, fullB);
                       }
-                    } catch (e) {}
+                      queue.push({ node: fullB, bridgeDepth: bDepth + 1 });
+                    } else if (chainAborted) break;
                   }
                 }
                 if (
@@ -1829,11 +1542,7 @@ Object.assign(app, {
                       (e.node?.episodes === null || e.node?.episodes >= 10) &&
                       !visited.has(e.node?.id),
                   );
-                  altEdges.sort(
-                    (a, b) =>
-                      (a.node?.startDate?.year || 0) -
-                      (b.node?.startDate?.year || 0),
-                  );
+                  altEdges.sort(_byAniYr);
                   for (const aEdge of altEdges) {
                     if (this.isAniRateLimited()) {
                       chainAborted = true;
@@ -1842,49 +1551,14 @@ Object.assign(app, {
                     const aNode = aEdge.node;
                     visited.add(aNode.id);
                     curSeasonNum = parseSeasonNum(aNode.title, curSeasonNum);
-                    const chainEntry = {
-                      id: aNode.id,
-                      idMal: aNode.idMal || aNode.id,
-                      episodes: aNode.episodes,
-                      format: aNode.format,
-                      season: curSeasonNum,
-                      broadcastSeason:
-                        aNode.season || this.resolveAnimeSeason(aNode) || null,
-                      startDate: aNode.startDate,
-                      title: aNode.title,
-                      poster_path:
-                        this.getAniCover(aNode.coverImage) ||
-                        this.animeCache?.[`ani_${aNode.id}`]?.poster_path ||
-                        "",
-                    };
+                    const chainEntry = this._toAniChainNode(
+                      aNode,
+                      curSeasonNum,
+                    );
                     sequelChain.push(chainEntry);
-                    try {
-                      const rQuery = `query ($mId: Int) { Media(id: $mId) { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes startDate { year month day } coverImage { extraLarge large } relations { edges { relationType node { id idMal format status studios(isMain: true) { nodes { name isAnimationStudio } } episodes season seasonYear startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large } } } } } }`;
-                      if (canFetchAni(rQuery, { mId: aNode.id })) {
-                        if (!this.isAniCached(rQuery, { mId: aNode.id }))
-                          aniNetCalls++;
-                        const rData = await this.aniApi(rQuery, {
-                          mId: aNode.id,
-                        });
-                        const fullNode = rData?.data?.Media;
-                        if (fullNode) {
-                          if (fullNode.episodes)
-                            chainEntry.episodes = fullNode.episodes;
-                          if (fullNode.startDate)
-                            chainEntry.startDate = fullNode.startDate;
-                          if (!chainEntry.poster_path && fullNode.coverImage)
-                            chainEntry.poster_path =
-                              this.getAniCover(fullNode.coverImage) || "";
-                          (fullNode.studios?.nodes || []).forEach((st) => {
-                            if (st?.name && st.isAnimationStudio)
-                              studioSet.add(st.name);
-                          });
-                        }
-                      } else if (this.isAniRateLimited()) {
-                        chainAborted = true;
-                        break;
-                      }
-                    } catch (e) {}
+                    const fullNode = await fetchRelNode(aNode.id);
+                    hydrateEntry(chainEntry, fullNode);
+                    if (!fullNode && chainAborted) break;
                   }
                 }
               }
@@ -1901,12 +1575,12 @@ Object.assign(app, {
         });
       }
       if (!malId) {
+        const malKey = this.getMalKey();
+        const malHeaders = malKey ? { "X-MAL-CLIENT-ID": malKey } : {};
         for (const qStr of searchQueries) {
           try {
-            const mRes = await fetch(
-              `https://api.myanimelist.net/v2/anime?q=${encodeURIComponent(qStr)}&limit=1`,
-              { headers: { "X-MAL-CLIENT-ID": this.getMalKey() } },
-            );
+            const malTarget = `https://api.myanimelist.net/v2/anime?q=${encodeURIComponent(qStr)}&limit=1`;
+            const mRes = await fetch(malTarget, { headers: malHeaders });
             const mData = await mRes.json();
             if (mData?.data?.[0]?.node?.id) {
               malId = mData.data[0].node.id;
@@ -1917,30 +1591,13 @@ Object.assign(app, {
         }
       }
       if (!isMovie && sNum > 1 && !aniId && !malId) {
-        const s1Key = `${item.id}_s1`;
         const s1 =
-          this.animeCache[s1Key] || (await this.fetchAnimeInfo(item, 1));
-        if (s1) {
-          const validS = (item.seasons || []).filter((s) =>
-            this.isSeasonAired(s),
-          );
-          const tIdx = validS.findIndex((s) => s.season_number === sNum);
-          let epOff = 0;
-          if (tIdx > 0 && validS.length > 1) {
-            for (let i = 1; i <= tIdx; i++)
-              epOff += validS[i - 1].episode_count || 0;
-          }
-          const resInfo = {
-            ...s1,
-            epOffset: epOff,
-            sequelChain: s1.sequelChain || [
-              { id: s1.aniId, idMal: s1.malId, season: 1 },
-            ],
-          };
-          this.animeCache[cacheKey] = resInfo;
-          this.persistCache("anime");
-          return resInfo;
-        }
+          this.animeCache[`${item.id}_s1`] ||
+          (await this.fetchAnimeInfo(item, 1));
+        if (s1)
+          return returnS1Offset(s1, [
+            { id: s1.aniId, idMal: s1.malId, season: 1 },
+          ]);
       }
       if (aniId || malId) {
         const animeSeason = this.resolveAnimeSeason(media);
@@ -1968,9 +1625,6 @@ Object.assign(app, {
           sequelChain: sequelChain,
           _chainComplete: !chainAborted && !this.isAniRateLimited(),
         };
-        const validSeasons = (item.seasons || []).filter((s) =>
-          this.isSeasonAired(s),
-        );
         if (
           validSeasons.length > 1 &&
           sequelChain.length > validSeasons.length
@@ -1996,7 +1650,6 @@ Object.assign(app, {
     if (!anilistMedia && !fallbackTitle) return null;
     const aniId = anilistMedia?.id || anilistMedia?.ani_id;
     const cacheKey = aniId ? `ani_${aniId}_parent_logo_v2` : null;
-    if (!this.animeCache) this.animeCache = {};
     if (cacheKey && this.animeCache[cacheKey]) return this.animeCache[cacheKey];
     const cleanAnimeTitle = (s) =>
       (s || "")
@@ -2019,12 +1672,7 @@ Object.assign(app, {
           "",
         )
         .trim();
-    const norm = (s) =>
-      (s || "")
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^a-z0-9]/g, "");
+    const norm = (s) => this.normTitle(s);
     const candidateQueries = [];
     const pushQ = (q) => {
       const t = (q || "").trim();
@@ -2046,16 +1694,12 @@ Object.assign(app, {
       return score(b.relationType) - score(a.relationType);
     });
     for (const edge of parentEdges) {
-      const nt = edge.node?.title;
-      if (nt)
-        [nt.english, nt.romaji, nt.userPreferred].forEach((t) =>
-          pushQ(cleanAnimeTitle(t) || t),
-        );
+      _aniTitles(edge.node?.title).forEach((t) =>
+        pushQ(cleanAnimeTitle(t) || t),
+      );
     }
     const rawTitles = [
-      anilistMedia?.title?.english,
-      anilistMedia?.title?.romaji,
-      anilistMedia?.title?.userPreferred,
+      ..._aniTitles(anilistMedia?.title),
       fallbackTitle,
     ].filter(Boolean);
     for (const rt of rawTitles) {
@@ -2085,19 +1729,11 @@ Object.assign(app, {
     };
     for (const q of candidateQueries.slice(0, 4)) {
       try {
-        let sRes = await this.api(
-          "/search/tv",
-          { query: q },
-          this.getTmdbAnimeKey(),
-        );
-        let mediaType = "tv";
-        let hit = pickHit(
-          (sRes?.results || []).filter((h) => this.isAnimeItem(h)),
-          q,
-        );
-        if (!hit) {
-          sRes = await this.api(
-            "/search/movie",
+        let hit = null,
+          mediaType = "tv";
+        for (const mt of ["tv", "movie"]) {
+          const sRes = await this.api(
+            `/search/${mt}`,
             { query: q },
             this.getTmdbAnimeKey(),
           );
@@ -2105,7 +1741,10 @@ Object.assign(app, {
             (sRes?.results || []).filter((h) => this.isAnimeItem(h)),
             q,
           );
-          mediaType = "movie";
+          if (hit) {
+            mediaType = mt;
+            break;
+          }
         }
         if (!hit) continue;
         const imgRes = await this.api(
@@ -2187,69 +1826,74 @@ Object.assign(app, {
       if (sMatch) return `Season ${sMatch[1]}`;
       return s;
     };
-    const emitSpecialsAtCursor = () => {
-      while (
-        cIdx < sequelChain.length &&
-        sequelChain[cIdx]?.format === "MOVIE"
-      ) {
+    const pushSpecialGroup = (spList, defWord) => {
+      if (!hasS0 || spList.length === 0) return;
+      const firstSp = spList[0];
+      const rawSpT = _aniTitle(firstSp.title, defWord);
+      const defaultLabel = lastTvSeasonNum
+        ? `Season ${lastTvSeasonNum} OVA`
+        : defWord;
+      let spCardName = cleanSubTitle(rawSpT, defaultLabel);
+      if (
+        (!spCardName || /^(?:ova|specials)$/i.test(spCardName)) &&
+        lastTvSeasonNum
+      )
+        spCardName = `Season ${lastTvSeasonNum} OVA`;
+      if (spList.length > 1)
+        spCardName =
+          spCardName
+            .replace(
+              /\s*[:\-–—]?\s*(?:part\s*1|zenpen|special\s*1|\(1\))\b.*$/i,
+              "",
+            )
+            .trim() || spCardName;
+      out.push({
+        season_number: virtNum++,
+        name: spCardName,
+        poster_path: firstSp.poster_path || data?.poster_path || "",
+        air_date: _fmtAniDate(firstSp.startDate, null),
+        startDate: firstSp.startDate || null,
+        broadcastSeason: firstSp.broadcastSeason || null,
+        season: firstSp.broadcastSeason || null,
+        seasonYear: firstSp.startDate?.year || null,
+        episode_count: spList.reduce((sum, e) => sum + (e.episodes || 1), 0),
+        _tmdbSeason: 0,
+        _isSpecialGroup: true,
+        _specialEntries: spList,
+        _aniEntry: firstSp,
+        _isHybridSplit: true,
+      });
+    };
+    const pushHybridCard = (vs, entry, extra = {}) =>
+      out.push({
+        ...vs,
+        season_number: virtNum++,
+        poster_path: entry.poster_path || vs.poster_path || "",
+        startDate: entry.startDate || null,
+        broadcastSeason: entry.broadcastSeason || null,
+        seasonYear: entry.startDate?.year || null,
+        _epStart: 1,
+        _aniEpOffset: 0,
+        _aniEntry: entry,
+        _isHybridSplit: true,
+        ...extra,
+      });
+    const skipMovies = () => {
+      while (cIdx < sequelChain.length && sequelChain[cIdx]?.format === "MOVIE")
         cIdx++;
-      }
+    };
+    const emitSpecialsAtCursor = () => {
+      skipMovies();
       const spGroup = [];
       while (
         cIdx < sequelChain.length &&
         (sequelChain[cIdx]?._isSpecial || sequelChain[cIdx]?.format === "MOVIE")
       ) {
-        if (sequelChain[cIdx]?.format !== "MOVIE") {
+        if (sequelChain[cIdx]?.format !== "MOVIE")
           spGroup.push(sequelChain[cIdx]);
-        }
         cIdx++;
       }
-      if (spGroup.length > 0 && hasS0) {
-        const firstSp = spGroup[0];
-        const rawSpT =
-          firstSp.title?.english ||
-          firstSp.title?.romaji ||
-          firstSp.title?.userPreferred ||
-          "OVA";
-        let defaultLabel = lastTvSeasonNum
-          ? `Season ${lastTvSeasonNum} OVA`
-          : "OVA";
-        let spCardName = cleanSubTitle(rawSpT, defaultLabel);
-        if (
-          (!spCardName || spCardName.toLowerCase() === "ova") &&
-          lastTvSeasonNum
-        ) {
-          spCardName = `Season ${lastTvSeasonNum} OVA`;
-        }
-        if (spGroup.length > 1) {
-          spCardName =
-            spCardName
-              .replace(
-                /\s*[:\-–—]?\s*(?:part\s*1|zenpen|special\s*1|\(1\))\b.*$/i,
-                "",
-              )
-              .trim() || spCardName;
-        }
-        const spDate = firstSp.startDate?.year
-          ? `${firstSp.startDate.year}-${String(firstSp.startDate.month || 1).padStart(2, "0")}-${String(firstSp.startDate.day || 1).padStart(2, "0")}`
-          : null;
-        out.push({
-          season_number: virtNum++,
-          name: spCardName,
-          poster_path: firstSp.poster_path || data?.poster_path || "",
-          air_date: spDate,
-          startDate: firstSp.startDate || null,
-          broadcastSeason: firstSp.broadcastSeason || null,
-          season: firstSp.broadcastSeason || null,
-          seasonYear: firstSp.startDate?.year || null,
-          episode_count: spGroup.reduce((sum, e) => sum + (e.episodes || 1), 0),
-          _tmdbSeason: 0,
-          _isSpecialGroup: true,
-          _specialEntries: spGroup,
-          _aniEntry: firstSp,
-          _isHybridSplit: true,
-        });
-      }
+      pushSpecialGroup(spGroup, "OVA");
     };
     for (let i = 0; i < validSeasons.length; i++) {
       emitSpecialsAtCursor();
@@ -2257,12 +1901,7 @@ Object.assign(app, {
       const tSNum = vs.season_number;
       lastTvSeasonNum = tSNum;
       const tEps = vs.episode_count || 0;
-      while (
-        cIdx < sequelChain.length &&
-        sequelChain[cIdx]?.format === "MOVIE"
-      ) {
-        cIdx++;
-      }
+      skipMovies();
       const curEntry = sequelChain[cIdx];
       if (!curEntry) {
         out.push({
@@ -2284,12 +1923,7 @@ Object.assign(app, {
       ) {
         let epCursor = 1;
         while (cIdx < sequelChain.length && epCursor <= tEps) {
-          while (
-            cIdx < sequelChain.length &&
-            sequelChain[cIdx]?.format === "MOVIE"
-          ) {
-            cIdx++;
-          }
+          skipMovies();
           if (sequelChain[cIdx]?._isSpecial) {
             emitSpecialsAtCursor();
             continue;
@@ -2312,34 +1946,18 @@ Object.assign(app, {
           }
           const epStart = epCursor;
           const epEnd = Math.min(tEps, epCursor + cEps - 1);
-          const rawT =
-            entry.title?.english ||
-            entry.title?.romaji ||
-            entry.title?.userPreferred ||
-            vs.name;
-          const cardName = cleanSubTitle(rawT, vs.name);
-          const entryDate = entry.startDate?.year
-            ? `${entry.startDate.year}-${String(entry.startDate.month || 1).padStart(2, "0")}-${String(entry.startDate.day || 1).padStart(2, "0")}`
-            : epStart === 1
-              ? vs.air_date
-              : null;
-          out.push({
-            ...vs,
-            season_number: virtNum++,
-            name: cardName,
-            poster_path: entry.poster_path || vs.poster_path || "",
-            air_date: entryDate,
-            startDate: entry.startDate || null,
-            broadcastSeason: entry.broadcastSeason || null,
+          const rawT = _aniTitle(entry.title, vs.name);
+          pushHybridCard(vs, entry, {
+            name: cleanSubTitle(rawT, vs.name),
+            air_date: _fmtAniDate(
+              entry.startDate,
+              epStart === 1 ? vs.air_date : null,
+            ),
             season: entry.broadcastSeason || null,
-            seasonYear: entry.startDate?.year || null,
             episode_count: epEnd - epStart + 1,
             _tmdbSeason: tSNum,
             _epStart: epStart,
             _epEnd: epEnd,
-            _aniEpOffset: 0,
-            _aniEntry: entry,
-            _isHybridSplit: true,
           });
           epCursor = epEnd + 1;
           cIdx++;
@@ -2365,20 +1983,7 @@ Object.assign(app, {
         }
         cIdx++;
       } else {
-        out.push({
-          ...vs,
-          season_number: virtNum++,
-          poster_path: curEntry.poster_path || vs.poster_path || "",
-          startDate: curEntry.startDate || null,
-          broadcastSeason: curEntry.broadcastSeason || null,
-          seasonYear: curEntry.startDate?.year || null,
-          _tmdbSeason: tSNum,
-          _epStart: 1,
-          _epEnd: tEps,
-          _aniEpOffset: 0,
-          _aniEntry: curEntry,
-          _isHybridSplit: true,
-        });
+        pushHybridCard(vs, curEntry, { _tmdbSeason: tSNum, _epEnd: tEps });
         cIdx++;
       }
     }
@@ -2393,57 +1998,7 @@ Object.assign(app, {
             e.format === "OVA" ||
             e.format === "ONA"),
       );
-    if (remSpecials.length > 0 && hasS0) {
-      const firstSpec = remSpecials[0];
-      const rawT =
-        firstSpec.title?.english ||
-        firstSpec.title?.romaji ||
-        firstSpec.title?.userPreferred ||
-        "Specials";
-      let defaultLabel = lastTvSeasonNum
-        ? `Season ${lastTvSeasonNum} OVA`
-        : "Specials";
-      let cardName = cleanSubTitle(rawT, defaultLabel);
-      if (
-        (!cardName ||
-          cardName.toLowerCase() === "ova" ||
-          cardName.toLowerCase() === "specials") &&
-        lastTvSeasonNum
-      ) {
-        cardName = `Season ${lastTvSeasonNum} OVA`;
-      }
-      if (remSpecials.length > 1) {
-        cardName =
-          cardName
-            .replace(
-              /\s*[:\-–—]?\s*(?:part\s*1|zenpen|special\s*1|\(1\))\b.*$/i,
-              "",
-            )
-            .trim() || cardName;
-      }
-      const entryDate = firstSpec.startDate?.year
-        ? `${firstSpec.startDate.year}-${String(firstSpec.startDate.month || 1).padStart(2, "0")}-${String(firstSpec.startDate.day || 1).padStart(2, "0")}`
-        : null;
-      out.push({
-        season_number: virtNum++,
-        name: cardName,
-        poster_path: firstSpec.poster_path || data?.poster_path || "",
-        air_date: entryDate,
-        startDate: firstSpec.startDate || null,
-        broadcastSeason: firstSpec.broadcastSeason || null,
-        season: firstSpec.broadcastSeason || null,
-        seasonYear: firstSpec.startDate?.year || null,
-        episode_count: remSpecials.reduce(
-          (sum, e) => sum + (e.episodes || 1),
-          0,
-        ),
-        _tmdbSeason: 0,
-        _isSpecialGroup: true,
-        _specialEntries: remSpecials,
-        _aniEntry: firstSpec,
-        _isHybridSplit: true,
-      });
-    }
+    pushSpecialGroup(remSpecials, "Specials");
     return out.some((s) => s._isHybridSplit) ? out : null;
   },
   resolveSpecialGroupEps: function (
@@ -2485,18 +2040,13 @@ Object.assign(app, {
         entryMatches.sort((a, b) => a.episode_number - b.episode_number);
       }
       if (entryMatches.length === 0) {
-        const normTitles = [
-          entry.title?.english,
-          entry.title?.romaji,
-          entry.title?.userPreferred,
-        ]
-          .filter(Boolean)
-          .map((t) => t.toLowerCase().replace(/[^a-z0-9]/g, ""))
+        const normTitles = _aniTitles(entry.title)
+          .map((t) => this.normTitle(t))
           .filter((t) => t.length >= 3);
         if (normTitles.length > 0) {
           const textCandidates = allEps.filter((ep) => {
             if (usedEpNums.has(ep.episode_number) || !ep.name) return false;
-            const epN = ep.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+            const epN = this.normTitle(ep.name);
             return normTitles.some(
               (nt) => epN.includes(nt) || nt.includes(epN),
             );
@@ -2517,14 +2067,8 @@ Object.assign(app, {
           });
         });
       } else {
-        const fallbackDate = sy
-          ? `${sy}-${String(sm).padStart(2, "0")}-${String(sd).padStart(2, "0")}`
-          : "";
-        const eTitle =
-          entry.title?.english ||
-          entry.title?.romaji ||
-          entry.title?.userPreferred ||
-          "Special";
+        const fallbackDate = _fmtAniDate(entry.startDate);
+        const eTitle = _aniTitle(entry.title, "Special");
         for (let i = 0; i < count; i++) {
           const synthNum =
             9000 + groupSeasonNum * 100 + entryIdx * 10 + (i + 1);
@@ -2547,10 +2091,6 @@ Object.assign(app, {
     });
     return matched;
   },
-  aniStaffRoleFilter: null,
-  setAniStaffRole: function (role) {
-    this.setRoleFilter("ani-staff", role);
-  },
   buildAniExploreVars: function (
     f,
     type,
@@ -2560,23 +2100,18 @@ Object.assign(app, {
     perPage = 35,
   ) {
     const isCgi3d = Boolean(f && f.isCgi3d);
-    const isKrOnly = f.countries.length === 1 && f.countries[0] === "KR";
+    const singleCtry = f.countries.length === 1 ? f.countries[0] : "";
+    const isKrOnly = singleCtry === "KR";
     let aniSort = ["TRENDING_DESC", "POPULARITY_DESC"];
-    if (isYearSortActive) {
+    if (isYearSortActive)
       aniSort = sortOrder === "asc" ? ["START_DATE"] : ["START_DATE_DESC"];
-    } else if (type === "top_rated") {
-      aniSort = ["SCORE_DESC"];
-    } else if (
-      type === "popular" ||
-      type === "airing" ||
-      type === "specials" ||
-      type === "revenue" ||
+    else if (type === "top_rated") aniSort = ["SCORE_DESC"];
+    else if (
+      ["popular", "airing", "specials", "revenue"].includes(type) ||
       ((isCgi3d || isKrOnly) && type === "all")
-    ) {
+    )
       aniSort = ["POPULARITY_DESC"];
-    } else if (type === "newest") {
-      aniSort = ["START_DATE_DESC"];
-    }
+    else if (type === "newest") aniSort = ["START_DATE_DESC"];
     const isMovie = (f.t || this.exploreType) === "movie";
     const formatIn = isMovie
       ? ["MOVIE"]
@@ -2585,56 +2120,37 @@ Object.assign(app, {
         : type === "specials"
           ? ["SPECIAL", "OVA"]
           : ["TV", "TV_SHORT", "ONA"];
-    const currentYear = new Date().getFullYear();
     const today = new Date();
+    const currentYear = today.getFullYear();
     const todayInt =
-      today.getFullYear() * 10000 +
-      (today.getMonth() + 1) * 100 +
-      today.getDate();
-    const maxAllowedDate = (currentYear + 1) * 10000 + 1231;
-    const gqlVars = {
-      page: page,
-      perPage: perPage,
-      format_in: formatIn,
-      sort: aniSort,
-    };
-    if (type === "airing") {
-      gqlVars.status = "RELEASING";
-    } else {
-      gqlVars.status_not_in = ["CANCELLED", "NOT_YET_RELEASED"];
-    }
+      currentYear * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
+    const gqlVars = { page, perPage, format_in: formatIn, sort: aniSort };
+    if (type === "airing") gqlVars.status = "RELEASING";
+    else gqlVars.status_not_in = ["CANCELLED", "NOT_YET_RELEASED"];
     if (f.seasonIds.length === 1) gqlVars.season = f.seasonIds[0];
     if (f.genre2Ids.length > 0) gqlVars.genre_in = f.genre2Ids;
     if (isCgi3d) {
       gqlVars.tag_in = [...new Set([...(f.aniTagIds || []), "Full CGI"])];
     } else {
       if (f.aniTagIds.length > 0) gqlVars.tag_in = f.aniTagIds;
-      gqlVars.tag_not_in =
-        f.countries.length === 1 && f.countries[0] === "KR"
-          ? ["Full CGI", "CGI", "Kids"]
-          : ["Full CGI"];
+      gqlVars.tag_not_in = isKrOnly
+        ? ["Full CGI", "CGI", "Kids"]
+        : ["Full CGI"];
     }
-    if (f.countries.length === 1 && ["JP", "CN", "KR"].includes(f.countries[0]))
-      gqlVars.countryOfOrigin = f.countries[0];
+    if (["JP", "CN", "KR"].includes(singleCtry))
+      gqlVars.countryOfOrigin = singleCtry;
     if (f.years.length === 1) {
       gqlVars.seasonYear = parseInt(f.years[0], 10);
     } else if (f.years.length > 1) {
       const numYears = f.years.map(Number).filter((n) => !isNaN(n));
-      const minY = Math.min(...numYears);
-      const maxY = Math.max(...numYears);
-      gqlVars.startDate_greater = (minY - 1) * 10000 + 1231;
-      gqlVars.startDate_lesser = maxY * 10000 + 1231;
-    } else if (type === "newest") {
-      gqlVars.startDate_lesser = todayInt;
+      gqlVars.startDate_greater = (Math.min(...numYears) - 1) * 10000 + 1231;
+      gqlVars.startDate_lesser = Math.max(...numYears) * 10000 + 1231;
+    } else if (type === "newest" || isYearSortActive) {
+      gqlVars.startDate_lesser =
+        type === "newest" ? todayInt : (currentYear + 1) * 10000 + 1231;
       gqlVars.startDate_greater = 19000101;
-    } else if (isYearSortActive && sortOrder === "desc") {
-      gqlVars.startDate_lesser = maxAllowedDate;
-      gqlVars.startDate_greater = 19000101;
-    } else if (isYearSortActive && sortOrder === "asc") {
-      gqlVars.startDate_greater = 19000101;
-      gqlVars.startDate_lesser = maxAllowedDate;
     }
-    return { aniSort, gqlVars, formatIn };
+    return gqlVars;
   },
   isKr3dKidsAni: function (m) {
     if (!m || m.countryOfOrigin !== "KR") return false;
@@ -2649,12 +2165,7 @@ Object.assign(app, {
       )
     )
       return true;
-    const titles = [
-      m.title?.english,
-      m.title?.romaji,
-      m.title?.userPreferred,
-    ].filter(Boolean);
-    return titles.some((t) =>
+    return _aniTitles(m.title).some((t) =>
       /\b(?:pororo|tayo|miniforce|watch\s*car|dinoster|bubblegem|telemonster|bastions|bernard|robocar\s*poli|super\s*wings|larva|tobot|carbot|teenieping|metal\s*cardbot|dragon\s*egg|cocomong|titipo|bread\s*barbershop|pinkfong|baby\s*shark)\b/i.test(
         t,
       ),
@@ -2677,24 +2188,29 @@ Object.assign(app, {
       );
     return rMatch?.title || "";
   },
+  getGenreIds: function (it) {
+    return (
+      it?.genre_ids ||
+      (it?.genres || []).map((g) => (typeof g === "object" ? g.id : g))
+    );
+  },
+  isMultiSeasonTmdbShow: function (data) {
+    return Boolean(
+      data?.seasons &&
+      data.seasons.filter((s) => (s.season_number || s.season) > 0).length > 1,
+    );
+  },
   isValidSimilarCandidate: function (item, baseData, type) {
     if (!item || this.isBlocked(item, item.media_type || type)) return false;
     const targetIsAnime = this.isAnimeItem(baseData);
     const targetIsAnim = this.isAnimationItem(baseData);
-    const targetHasComedy = (baseData?.genres || []).some(
-      (g) => g.id === 35 || g === 35,
-    );
-    const targetGenreIds = (baseData?.genres || []).map((g) =>
-      typeof g === "object" ? g.id : g,
-    );
+    const targetGenreIds = this.getGenreIds(baseData);
+    const targetHasComedy = targetGenreIds.includes(35);
     const iAnime = this.isAnimeItem(item);
     const iAnim = this.isAnimationItem(item);
     if (!targetIsAnime && !targetIsAnim && (iAnime || iAnim)) return false;
     if (targetIsAnime && !iAnime) return false;
-    const itemGIds =
-      item.genre_ids ||
-      (item.genres || []).map((g) => (typeof g === "object" ? g.id : g)) ||
-      [];
+    const itemGIds = this.getGenreIds(item);
     if (
       !targetHasComedy &&
       itemGIds.includes(35) &&
@@ -2705,48 +2221,80 @@ Object.assign(app, {
   },
   getShowAnimeInfo: function (showId, season = 1) {
     const sId = String(showId || "");
-    if (
+    const curOk =
       this.currentAnimeInfo &&
       (!this.currentAnimeInfo._showId ||
-        String(this.currentAnimeInfo._showId) === sId) &&
+        String(this.currentAnimeInfo._showId) === sId);
+    if (
+      curOk &&
       this.currentAnimeInfo.sequelChain &&
       this.currentAnimeInfo.sequelChain.length > 1
-    ) {
+    )
       return this.currentAnimeInfo;
-    }
-    if (!this.animeCache) return null;
-    const s1 = this.animeCache[`${sId}_s1`];
+    const s1 = this.animeCache?.[`${sId}_s1`];
     if (s1 && s1.sequelChain && s1.sequelChain.length > 1) return s1;
-    if (
-      this.currentAnimeInfo &&
-      (!this.currentAnimeInfo._showId ||
-        String(this.currentAnimeInfo._showId) === sId)
-    ) {
-      return this.currentAnimeInfo;
-    }
+    if (curOk) return this.currentAnimeInfo;
     return (
-      s1 || this.animeCache[`${sId}_s${season}`] || this.animeCache[sId] || null
+      s1 ||
+      this.animeCache?.[`${sId}_s${season}`] ||
+      this.animeCache?.[sId] ||
+      null
     );
   },
+  ANI_GQL_COMMON_VARS:
+    "$page: Int, $perPage: Int, $id_in: [Int], $format_in: [MediaFormat], $genre_in: [String], $tag_in: [String], $tag_not_in: [String], $season: MediaSeason, $seasonYear: Int, $countryOfOrigin: CountryCode, $startDate_greater: FuzzyDateInt, $startDate_lesser: FuzzyDateInt",
+  ANI_GQL_COMMON_ARGS:
+    "type: ANIME, isAdult: false, id_in: $id_in, format_in: $format_in, genre_in: $genre_in, tag_in: $tag_in, tag_not_in: $tag_not_in, season: $season, seasonYear: $seasonYear, countryOfOrigin: $countryOfOrigin, startDate_greater: $startDate_greater",
   buildAniExploreAllGql: function (fields, isMovie, includeAiring = true) {
-    const baseArgs =
-      "type: ANIME, isAdult: false, id_in: $id_in, format_in: $format_in, genre_in: $genre_in, tag_in: $tag_in, tag_not_in: $tag_not_in, season: $season, seasonYear: $seasonYear, countryOfOrigin: $countryOfOrigin";
-    const airingBlock =
-      !isMovie && includeAiring
-        ? `airing: Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${baseArgs}, sort: [POPULARITY_DESC], status: RELEASING, startDate_greater: $startDate_greater, startDate_lesser: $startDate_lesser) { ${fields} } }`
-        : "";
-    return `query ($page: Int, $perPage: Int, $id_in: [Int], $format_in: [MediaFormat], $genre_in: [String], $tag_in: [String], $tag_not_in: [String], $season: MediaSeason, $seasonYear: Int, $countryOfOrigin: CountryCode, $startDate_greater: FuzzyDateInt, $startDate_lesser: FuzzyDateInt, $newest_lesser: FuzzyDateInt) {
-pop: Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${baseArgs}, sort: [POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED], startDate_greater: $startDate_greater, startDate_lesser: $startDate_lesser) { ${fields} } }
-trend: Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${baseArgs}, sort: [TRENDING_DESC, POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED], startDate_greater: $startDate_greater, startDate_lesser: $startDate_lesser) { ${fields} } }
-newest: Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${baseArgs}, sort: [START_DATE_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED], startDate_greater: $startDate_greater, startDate_lesser: $newest_lesser) { ${fields} } }
-${airingBlock}
-}`;
+    const pg = (k, ex, endVar = "$startDate_lesser") =>
+      k +
+      ": Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(" +
+      this.ANI_GQL_COMMON_ARGS +
+      ", startDate_lesser: " +
+      endVar +
+      ", " +
+      ex +
+      ") { " +
+      fields +
+      " } }";
+    const blocks = [
+      pg(
+        "pop",
+        "sort: [POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]",
+      ),
+      pg(
+        "trend",
+        "sort: [TRENDING_DESC, POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]",
+      ),
+      pg(
+        "newest",
+        "sort: [START_DATE_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]",
+        "$newest_lesser",
+      ),
+    ];
+    if (!isMovie && includeAiring)
+      blocks.push(pg("airing", "sort: [POPULARITY_DESC], status: RELEASING"));
+    return (
+      "query (" +
+      this.ANI_GQL_COMMON_VARS +
+      ", $newest_lesser: FuzzyDateInt) {\n" +
+      blocks.join("\n") +
+      "\n}"
+    );
   },
   buildAniCatalogGql: function (fields, hasPageInfo = false) {
     const pi = hasPageInfo ? "pageInfo { hasNextPage } " : "";
-    return `query ($page: Int, $perPage: Int, $id_in: [Int], $format_in: [MediaFormat], $sort: [MediaSort], $genre_in: [String], $tag_in: [String], $tag_not_in: [String], $season: MediaSeason, $seasonYear: Int, $status: MediaStatus, $status_not_in: [MediaStatus], $countryOfOrigin: CountryCode, $startDate_greater: FuzzyDateInt, $startDate_lesser: FuzzyDateInt) {
-Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, id_in: $id_in, format_in: $format_in, sort: $sort, genre_in: $genre_in, tag_in: $tag_in, tag_not_in: $tag_not_in, season: $season, seasonYear: $seasonYear, status: $status, status_not_in: $status_not_in, countryOfOrigin: $countryOfOrigin, startDate_greater: $startDate_greater, startDate_lesser: $startDate_lesser) { ${fields} } }
-}`;
+    return (
+      "query (" +
+      this.ANI_GQL_COMMON_VARS +
+      ", $sort: [MediaSort], $status: MediaStatus, $status_not_in: [MediaStatus]) {\nPage(page: $page, perPage: $perPage) { " +
+      pi +
+      "media(" +
+      this.ANI_GQL_COMMON_ARGS +
+      ", startDate_lesser: $startDate_lesser, sort: $sort, status: $status, status_not_in: $status_not_in) { " +
+      fields +
+      " } }\n}"
+    );
   },
   isAnimeItem: function (item) {
     if (!item) return false;
@@ -2766,21 +2314,12 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           k.id === 287501 ||
           (k.name && /anime/i.test(k.name)),
       );
-    const gList = item.genre_ids || item.genres || [];
-    const isAnim = gList.some(
-      (g) =>
-        g === 16 ||
-        g.id === 16 ||
-        (g.name && g.name.toLowerCase() === "animation"),
-    );
+    const isAnim = this.isAnimationItem(item);
     if (!isAnim && !hasAnimeKw) return false;
+    const lang = item.original_language || "";
+    if (["ja", "zh", "ko"].includes(lang)) return true;
     const oc = item.origin_country || [];
     const pc = item.production_countries || [];
-    const lang = item.original_language || "";
-    const isJP = this.hasCountryOrigin(item, "JP", "Japan", "ja");
-    const isCN = this.hasCountryOrigin(item, "CN", "China", "zh");
-    const isKR = this.hasCountryOrigin(item, "KR", "South Korea", "ko");
-    if (["ja", "zh", "ko"].includes(lang)) return true;
     const hasOther =
       oc.some((c) => !["JP", "CN", "KR"].includes(c)) ||
       (oc.length === 0 &&
@@ -2789,7 +2328,12 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             !["JP", "CN", "KR"].includes(c.iso_3166_1) &&
             !["Japan", "China", "South Korea"].includes(c.name),
         ));
-    return Boolean((isJP || isCN || isKR) && !hasOther);
+    return (
+      !hasOther &&
+      (this.hasCountryOrigin(item, "JP", "Japan", "ja") ||
+        this.hasCountryOrigin(item, "CN", "China", "zh") ||
+        this.hasCountryOrigin(item, "KR", "South Korea", "ko"))
+    );
   },
   isAnimationItem: function (item) {
     if (!item) return false;
@@ -2801,13 +2345,127 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         (g.name && g.name.toLowerCase() === "animation"),
     );
   },
+  SIM_ANI_FORMATS: ["TV", "TV_SHORT", "MOVIE", "OVA", "ONA", "SPECIAL"],
+  _isBadSimAniDate: function (sd, maxYear) {
+    return (
+      !sd?.year ||
+      sd.year > maxYear ||
+      new Date(sd.year, (sd.month || 1) - 1, sd.day || 1) > new Date()
+    );
+  },
+  _extractSimAniGenres: function (genres) {
+    return (genres || [])
+      .map((g) => (typeof g === "object" ? g.name : g))
+      .filter((g) => g && g !== "Hentai" && g !== "Animation")
+      .slice(0, 2);
+  },
+  _aniRecGql: function (pExpr, withGenres = false) {
+    return (
+      "query ($id: Int" +
+      (pExpr === "$p" ? ", $p: Int" : "") +
+      ") { Media(id: $id, type: ANIME) { " +
+      (withGenres ? "genres " : "") +
+      "recommendations(page: " +
+      pExpr +
+      ", perPage: 25, sort: [RATING_DESC]) { pageInfo { hasNextPage } nodes { mediaRecommendation { " +
+      this.ANI_SIM_FIELDS +
+      " } } } } }"
+    );
+  },
+  _aniGenreFillGql: function (hasG) {
+    return (
+      "query ($p: Int, $pp: Int" +
+      (hasG ? ", $g: [String]" : "") +
+      ") { Page(page: $p, perPage: $pp) { pageInfo { hasNextPage } media(" +
+      (hasG ? "genre_in: $g, " : "") +
+      "type: ANIME, isAdult: false, sort: [POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]) { " +
+      this.ANI_SIM_FIELDS +
+      " } } }"
+    );
+  },
+  _pushSimAniCandidate: function (m, outArr, ctx, useTmdbPool = false) {
+    if (
+      !m ||
+      !m.id ||
+      ctx.seenAniIds.has(m.id) ||
+      (ctx.seenIds && ctx.seenIds.has("ani_" + m.id)) ||
+      !this.SIM_ANI_FORMATS.includes(m.format)
+    )
+      return false;
+    if (m.isAdult || (m.genres && m.genres.includes("Hentai"))) return false;
+    if (this.isKr3dKidsAni(m)) return false;
+    if (
+      m.status === "CANCELLED" ||
+      m.status === "NOT_YET_RELEASED" ||
+      this._isBadSimAniDate(m.startDate, ctx.maxYear)
+    )
+      return false;
+    const rawTitles = _aniTitles(m.title);
+    if (
+      m.format !== "MOVIE" &&
+      rawTitles.some((rt) => this.isAnimeSeasonSequel(rt, false))
+    )
+      return false;
+    const mTitles = rawTitles.map((t) => this.normTitle(t));
+    if (mTitles.some((t) => ctx.seenTitles.has(t))) return false;
+    const mBases = rawTitles
+      .map((rt) => this.normTitle(this.getAnimeBaseTitle(rt)))
+      .filter(Boolean);
+    if (
+      mBases.some(
+        (b) =>
+          ctx.seenBases.has(b) ||
+          Array.from(ctx.rootBases).some(
+            (rb) => rb.length >= 4 && (b === rb || b.startsWith(rb)),
+          ),
+      )
+    )
+      return false;
+    let matchedTmdbCard = null;
+    if (useTmdbPool && ctx.tmdbByNorm) {
+      for (const mt of mTitles) {
+        if (ctx.tmdbByNorm.has(mt)) {
+          matchedTmdbCard = ctx.tmdbByNorm.get(mt);
+          break;
+        }
+      }
+    }
+    ctx.seenAniIds.add(m.id);
+    if (["TV", "TV_SHORT", "ONA"].includes(m.format))
+      mBases.forEach((b) => ctx.seenBases.add(b));
+    if (
+      matchedTmdbCard &&
+      ctx.usedTmdbIds &&
+      !ctx.usedTmdbIds.has(String(matchedTmdbCard.id))
+    ) {
+      ctx.usedTmdbIds.add(String(matchedTmdbCard.id));
+      mTitles.forEach((t) => ctx.seenTitles.add(t));
+      [
+        matchedTmdbCard.title,
+        matchedTmdbCard.name,
+        matchedTmdbCard.original_title,
+        matchedTmdbCard.original_name,
+      ]
+        .filter(Boolean)
+        .forEach((t) => ctx.seenTitles.add(this.normTitle(t)));
+      outArr.push(matchedTmdbCard);
+      return true;
+    }
+    if (ctx.seenIds) ctx.seenIds.add("ani_" + m.id);
+    const card = ctx.toCard
+      ? ctx.toCard(m)
+      : this.toAniCard(m, m.format === "MOVIE");
+    mTitles.forEach((t) => ctx.seenTitles.add(t));
+    if (card && card.poster_path && !this.isBlocked(card, card.media_type)) {
+      outArr.push(card);
+      return true;
+    }
+    return false;
+  },
   async fetchPrioritizedSimilar(id, type, currentData = null, page = 1) {
     const cacheKey = `${type}_${id}_v4`;
-    if (this.similarCache) {
-      const c = this.lruGet(this.similarCache, cacheKey);
-      if (c) return c;
-    }
-    if (!this.similarCache) this.similarCache = {};
+    const cSim = this.lruGet(this.similarCache, cacheKey);
+    if (cSim) return cSim;
     let data = currentData;
     if (!data || !data.id || String(data.id) !== String(id)) {
       if (this.currentShow && String(this.currentShow.id) === String(id)) {
@@ -2833,12 +2491,11 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         const inflightP =
           this.animeInFlight?.[`${data.id}_s1`] ||
           this.animeInFlight?.[String(data.id)];
-        if (inflightP) {
+        if (inflightP)
           await Promise.race([
             inflightP.catch(() => null),
             new Promise((r) => setTimeout(r, 3500)),
           ]);
-        }
         const cachedInfo =
           this.animeCache?.[String(data.id)] ||
           this.animeCache?.[`${data.id}_s1`];
@@ -2854,43 +2511,14 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             : null;
       const tmdbPromise = realTmdbId
         ? Promise.all([
-            this.api(`/${type}/${realTmdbId}/recommendations`, { page: page }),
-            this.api(`/${type}/${realTmdbId}/similar`, { page: page }),
+            this.api(`/${type}/${realTmdbId}/recommendations`, { page }),
+            this.api(`/${type}/${realTmdbId}/similar`, { page }),
           ])
         : Promise.resolve([null, null]);
-      const normTitle = (s) =>
-        (s || "")
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, "");
-      const getBase = (s) =>
-        (s || "")
-          .replace(
-            /\s*[:\-~]?\s*(?:(?:the\s+)?final\s+season|(?:[0-9]+(?:st|nd|rd|th)?|first|second|third|fourth|fifth|sixth)?\s*(?:season|cour|part)\s*(?:[0-9]+(?:st|nd|rd|th)?)?).*$/i,
-            "",
-          )
-          .replace(/\s+(?:[0-9]+|ii|iii|iv|v|vi|vii|viii)\s*$/i, "")
-          .replace(/\s*\((?:tv|ona|ova|special|season\s*\d+)\)\s*$/i, "")
-          .trim();
-      const isSeasonSequel = (s) => {
-        if (!s) return false;
-        if (
-          /\b(?:season\s*0*(?:[2-9]|\d{2,})|0*(?:[2-9]|\d{2,})(?:st|nd|rd|th)\s+season|(?:second|third|fourth|fifth|sixth|final)\s+season|part\s*0*(?:[2-9]|\d{2,})|cour\s*0*(?:[2-9]|\d{2,})|0*(?:[2-9]|\d{2,})(?:nd|rd|th)\s+(?:cour|part)|s0*(?:[2-9]|\d{2,}))\b/i.test(
-            s,
-          )
-        )
-          return true;
-        if (
-          /(?:[:\-]\s*|\s+)(?:ii|iii|iv|v|vi|vii|viii|ix|x|[2-9])\s*$/i.test(s)
-        )
-          return true;
-        return false;
-      };
       const rootBases = new Set(
         [data?.title, data?.name, data?.original_title, data?.original_name]
           .filter(Boolean)
-          .map((t) => normTitle(getBase(t)))
+          .map((t) => this.normTitle(this.getAnimeBaseTitle(t)))
           .filter(Boolean),
       );
       const validRelTypes = [
@@ -2910,11 +2538,9 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         "SIDE_STORY",
         "SPIN_OFF",
       ];
-      const validFormats = ["TV", "TV_SHORT", "MOVIE", "OVA", "ONA", "SPECIAL"];
       const seriesFormats = ["TV", "TV_SHORT", "ONA"];
       const maxYear = new Date().getFullYear() + 1;
-      const relFields = `id idMal format status isAdult episodes season seasonYear countryOfOrigin genres averageScore startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large medium }`;
-      const recFields = `id idMal format status isAdult episodes season seasonYear countryOfOrigin genres averageScore startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large medium }`;
+      const simF = this.ANI_SIM_FIELDS;
       let rootMedia = null;
       if (!aniId && !this.isAniRateLimited()) {
         const romajiAlt = this.getTmdbRomaji(data);
@@ -2925,10 +2551,7 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           data.original_name ||
           data.original_title ||
           "";
-        const qTitle = (rawName || "")
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .trim();
+        const qTitle = _stripDiacritics(rawName);
         const qYear =
           parseInt(
             (data.first_air_date || data.release_date || "").substring(0, 4),
@@ -2964,7 +2587,7 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         }
       }
       if (aniId && !this.isAniRateLimited()) {
-        const rootQuery = `query ($id: Int) { Media(id: $id, type: ANIME) { id format episodes genres title { romaji english userPreferred } relations { edges { relationType node { ${relFields} relations { edges { relationType node { ${relFields} } } } } } } recommendations(page: 1, perPage: 25, sort: [RATING_DESC]) { pageInfo { hasNextPage } nodes { mediaRecommendation { ${recFields} } } } } }`;
+        const rootQuery = `query ($id: Int) { Media(id: $id, type: ANIME) { id format episodes genres title { romaji english userPreferred } relations { edges { relationType node { ${simF} relations { edges { relationType node { ${simF} } } } } } } recommendations(page: 1, perPage: 25, sort: [RATING_DESC]) { pageInfo { hasNextPage } nodes { mediaRecommendation { ${simF} } } } } }`;
         const rootRes = await this.aniApi(
           rootQuery,
           { id: Number(aniId) },
@@ -2973,15 +2596,37 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         );
         rootMedia = rootRes?.data?.Media;
       }
+      const tmdbByNorm = new Map(),
+        tmdbRawList = [];
+      const collectTmdbUnique = (tRec, tSim, requireAnime) => {
+        const seenT = new Set([String(realTmdbId)]);
+        const out = [];
+        [...(tRec?.results || []), ...(tSim?.results || [])].forEach((c) => {
+          if (!c || !c.id || seenT.has(String(c.id))) return;
+          if (
+            (requireAnime && !this.isAnimeItem(c)) ||
+            this.isBlocked(c, c.media_type || type)
+          )
+            return;
+          seenT.add(String(c.id));
+          c.media_type = c.media_type || type;
+          out.push(c);
+          if (requireAnime) {
+            [c.title, c.name, c.original_title, c.original_name]
+              .filter(Boolean)
+              .map((t) => this.normTitle(t))
+              .forEach((nt) => {
+                if (nt && !tmdbByNorm.has(nt)) tmdbByNorm.set(nt, c);
+              });
+          }
+        });
+        return out;
+      };
       if (rootMedia) {
-        [
-          rootMedia.title?.english,
-          rootMedia.title?.romaji,
-          rootMedia.title?.userPreferred,
-        ]
-          .filter(Boolean)
-          .forEach((t) => rootBases.add(normTitle(getBase(t))));
-        const seenSeriesBases = new Set(
+        _aniTitles(rootMedia.title).forEach((t) =>
+          rootBases.add(this.normTitle(this.getAnimeBaseTitle(t))),
+        );
+        const seenBases = new Set(
           type === "tv" &&
             rootMedia.format !== "OVA" &&
             rootMedia.format !== "SPECIAL"
@@ -2995,77 +2640,63 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             data?.name,
             data?.original_title,
             data?.original_name,
-            rootMedia.title?.english,
-            rootMedia.title?.romaji,
-            rootMedia.title?.userPreferred,
+            ..._aniTitles(rootMedia.title),
           ]
             .filter(Boolean)
-            .map(normTitle),
+            .map((t) => this.normTitle(t)),
         );
         const rawCandidateNodes = [];
-        const visitedGraphIds = new Set([Number(aniId)]);
-        const isFutureDate = (sd) =>
-          !sd?.year ||
-          sd.year > maxYear ||
-          new Date(sd.year, (sd.month || 1) - 1, sd.day || 1) > new Date();
-        const collectEdges = (edges, hop, allowExpand = true) => {
+        const collectEdges = (edges) => {
           (edges || []).forEach((edge) => {
-            const rel = edge?.relationType;
-            const node = edge?.node;
-            if (!node || !node.id || !validRelTypes.includes(rel)) return;
-            if (!validFormats.includes(node.format)) return;
+            const rel = edge?.relationType,
+              node = edge?.node;
             if (
-              allowExpand &&
-              expandRelTypes.includes(rel) &&
-              !visitedGraphIds.has(node.id)
-            ) {
-              const canExpand =
-                hop === 1
-                  ? ["SEQUEL", "PREQUEL", "PARENT", "SIDE_STORY"].includes(rel)
-                  : ["SEQUEL", "PREQUEL", "PARENT", "SIDE_STORY"].includes(
-                      rel,
-                    ) &&
-                    ["TV", "TV_SHORT", "ONA", "OVA", "MOVIE"].includes(
-                      node.format,
-                    );
-              if (canExpand) visitedGraphIds.add(node.id);
-            }
-            if (seenAniIds.has(node.id)) return;
-            if (node.isAdult || (node.genres && node.genres.includes("Hentai")))
+              !node ||
+              !node.id ||
+              !validRelTypes.includes(rel) ||
+              !this.SIM_ANI_FORMATS.includes(node.format)
+            )
+              return;
+            if (
+              seenAniIds.has(node.id) ||
+              node.isAdult ||
+              (node.genres && node.genres.includes("Hentai"))
+            )
               return;
             if (
               node.status === "CANCELLED" ||
-              node.status === "NOT_YET_RELEASED"
+              node.status === "NOT_YET_RELEASED" ||
+              this._isBadSimAniDate(node.startDate, maxYear)
             )
               return;
-            if (isFutureDate(node.startDate)) return;
             seenAniIds.add(node.id);
-            rawCandidateNodes.push({ node, rel, hop });
+            rawCandidateNodes.push(node);
           });
         };
-        collectEdges(rootMedia.relations?.edges, 1, true);
+        collectEdges(rootMedia.relations?.edges);
         (rootMedia.relations?.edges || []).forEach((edge) => {
           if (
             expandRelTypes.includes(edge?.relationType) &&
             edge?.node?.relations?.edges
-          ) {
-            collectEdges(edge.node.relations.edges, 2, false);
-          }
+          )
+            collectEdges(edge.node.relations.edges);
         });
-        rawCandidateNodes.sort(
-          (a, b) =>
-            (a.node.startDate?.year || 9999) - (b.node.startDate?.year || 9999),
-        );
+        const toDateInt = (sd) =>
+          (sd?.year || 9999) * 10000 +
+          (sd?.month || 12) * 100 +
+          (sd?.day || 31);
+        rawCandidateNodes.sort((a, b) => {
+          const dA = toDateInt(a.startDate),
+            dB = toDateInt(b.startDate);
+          return dA !== dB
+            ? dA - dB
+            : (b.averageScore || 0) - (a.averageScore || 0);
+        });
         const franchiseNodes = [];
         const absorbedChainIds = new Set([Number(aniId)]);
         const totalTmdbEps =
           (data?.seasons || [])
-            .filter(
-              (s) =>
-                s &&
-                s.season_number > 0 &&
-                (!this.isSeasonAired || this.isSeasonAired(s)),
-            )
+            .filter((s) => s && s.season_number > 0 && this.isSeasonAired(s))
             .reduce((sum, s) => sum + (s.episode_count || 0), 0) ||
           data?.number_of_episodes ||
           0;
@@ -3082,50 +2713,29 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           if (totalTmdbEps > 0 && accumEps < totalTmdbEps) {
             absorbedChainIds.add(ce.id);
             accumEps += ce.episodes || 12;
-          } else {
-            break;
-          }
+          } else break;
         }
-        rawCandidateNodes.forEach((item) => {
-          const node = item.node;
-          const rawTitles = [
-            node.title?.english,
-            node.title?.romaji,
-            node.title?.userPreferred,
-          ].filter(Boolean);
+        rawCandidateNodes.forEach((node) => {
+          const rawTitles = _aniTitles(node.title);
           if (
             !["MOVIE", "OVA", "SPECIAL"].includes(node.format) &&
-            rawTitles.some((rt) => isSeasonSequel(rt))
+            rawTitles.some((rt) => this.isAnimeSeasonSequel(rt, false))
           )
             return;
           if (absorbedChainIds.has(node.id)) return;
           if (seriesFormats.includes(node.format)) {
             const nodeBases = rawTitles
-              .map((rt) => normTitle(getBase(rt)))
+              .map((rt) => this.normTitle(this.getAnimeBaseTitle(rt)))
               .filter(Boolean);
-            if (nodeBases.some((b) => seenSeriesBases.has(b))) return;
-            nodeBases.forEach((b) => seenSeriesBases.add(b));
+            if (nodeBases.some((b) => seenBases.has(b))) return;
+            nodeBases.forEach((b) => seenBases.add(b));
           }
-          franchiseNodes.push(item);
-        });
-        franchiseNodes.sort((a, b) => {
-          const dA =
-            (a.node.startDate?.year || 9999) * 10000 +
-            (a.node.startDate?.month || 12) * 100 +
-            (a.node.startDate?.day || 31);
-          const dB =
-            (b.node.startDate?.year || 9999) * 10000 +
-            (b.node.startDate?.month || 12) * 100 +
-            (b.node.startDate?.day || 31);
-          if (dA !== dB) return dA - dB;
-          return (b.node.averageScore || 0) - (a.node.averageScore || 0);
+          franchiseNodes.push(node);
         });
         const toCardObj = (m) => {
-          [m.title?.english, m.title?.romaji, m.title?.userPreferred]
-            .filter(Boolean)
-            .forEach((t) => seenTitles.add(this.normTitle(t)));
+          _aniTitles(m.title).forEach((t) => seenTitles.add(this.normTitle(t)));
           const cObj = this.toAniCard(m, m.format === "MOVIE");
-          if (cObj && this.animeCache && this.animeCache[cObj.id]) {
+          if (cObj && this.animeCache[cObj.id]) {
             const pList = this.animeCache[cObj.id].parentTitles || [];
             [
               data?.title,
@@ -3143,27 +2753,11 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           return cObj;
         };
         const aniFranchiseItems = franchiseNodes
-          .map((x) => toCardObj(x.node))
+          .map((n) => toCardObj(n))
           .filter((i) => i.poster_path && !this.isBlocked(i, i.media_type));
-        const tmdbByNorm = new Map();
-        const tmdbRawList = [];
         if (realTmdbId) {
           const [tRec, tSim] = await tmdbPromise;
-          const seenTmdbIds = new Set([String(realTmdbId)]);
-          [...(tRec?.results || []), ...(tSim?.results || [])].forEach((c) => {
-            if (!c || !c.id || seenTmdbIds.has(String(c.id))) return;
-            if (!this.isAnimeItem(c) || this.isBlocked(c, c.media_type || type))
-              return;
-            seenTmdbIds.add(String(c.id));
-            c.media_type = c.media_type || type;
-            tmdbRawList.push(c);
-            [c.title, c.name, c.original_title, c.original_name]
-              .filter(Boolean)
-              .map(normTitle)
-              .forEach((nt) => {
-                if (nt && !tmdbByNorm.has(nt)) tmdbByNorm.set(nt, c);
-              });
-          });
+          tmdbRawList.push(...collectTmdbUnique(tRec, tSim, true));
         }
         const parentEdge = (rootMedia.relations?.edges || []).find(
           (e) =>
@@ -3179,9 +2773,8 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         let recSourceAniId = Number(aniId);
         let extraGenres = [];
         if (recNodes.length < 10 && parentAniId && !this.isAniRateLimited()) {
-          const pRecQ = `query ($id: Int) { Media(id: $id, type: ANIME) { genres recommendations(page: 1, perPage: 25, sort: [RATING_DESC]) { pageInfo { hasNextPage } nodes { mediaRecommendation { ${recFields} } } } } }`;
           const pRecRes = await this.aniApi(
-            pRecQ,
+            this._aniRecGql("1", true),
             { id: Number(parentAniId) },
             false,
             { priority: "low" },
@@ -3196,90 +2789,32 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           }
           extraGenres = pRecRes?.data?.Media?.genres || [];
         }
-        const aniRecItems = [];
-        const usedTmdbIds = new Set();
-        const pushValidAniRec = (m, outArr, useTmdbPool = true) => {
-          if (
-            !m ||
-            !m.id ||
-            seenAniIds.has(m.id) ||
-            !validFormats.includes(m.format)
-          )
-            return false;
-          if (m.isAdult || (m.genres && m.genres.includes("Hentai")))
-            return false;
-          if (this.isKr3dKidsAni && this.isKr3dKidsAni(m)) return false;
-          if (m.status === "CANCELLED" || m.status === "NOT_YET_RELEASED")
-            return false;
-          if (isFutureDate(m.startDate)) return false;
-          const rawTitles = [
-            m.title?.english,
-            m.title?.romaji,
-            m.title?.userPreferred,
-          ].filter(Boolean);
-          if (
-            m.format !== "MOVIE" &&
-            rawTitles.some((rt) => isSeasonSequel(rt))
-          )
-            return false;
-          const mTitles = rawTitles.map(normTitle);
-          if (mTitles.some((t) => seenTitles.has(t))) return false;
-          const mBases = rawTitles
-            .map((rt) => normTitle(getBase(rt)))
-            .filter(Boolean);
-          if (
-            mBases.some(
-              (b) =>
-                seenSeriesBases.has(b) ||
-                Array.from(rootBases).some(
-                  (rb) => rb.length >= 4 && (b === rb || b.startsWith(rb)),
-                ),
-            )
-          )
-            return false;
-          let matchedTmdbCard = null;
-          if (useTmdbPool) {
-            for (const mt of mTitles) {
-              if (tmdbByNorm.has(mt)) {
-                matchedTmdbCard = tmdbByNorm.get(mt);
-                break;
-              }
-            }
-          }
-          if (seriesFormats.includes(m.format)) {
-            mBases.forEach((b) => seenSeriesBases.add(b));
-          }
-          seenAniIds.add(m.id);
-          if (matchedTmdbCard && !usedTmdbIds.has(String(matchedTmdbCard.id))) {
-            usedTmdbIds.add(String(matchedTmdbCard.id));
-            mTitles.forEach((t) => seenTitles.add(t));
-            [
-              matchedTmdbCard.title,
-              matchedTmdbCard.name,
-              matchedTmdbCard.original_title,
-              matchedTmdbCard.original_name,
-            ]
-              .filter(Boolean)
-              .forEach((t) => seenTitles.add(normTitle(t)));
-            outArr.push(matchedTmdbCard);
-            return true;
-          }
-          const card = toCardObj(m);
-          if (card.poster_path && !this.isBlocked(card, card.media_type)) {
-            outArr.push(card);
-            return true;
-          }
-          return false;
+        const aniRecItems = [],
+          usedTmdbIds = new Set();
+        const simCtx = {
+          seenAniIds,
+          seenTitles,
+          seenBases,
+          rootBases,
+          maxYear,
+          tmdbByNorm,
+          usedTmdbIds,
+          toCard: toCardObj,
         };
         recNodes.forEach((r) =>
-          pushValidAniRec(r?.mediaRecommendation, aniRecItems, true),
+          this._pushSimAniCandidate(
+            r?.mediaRecommendation,
+            aniRecItems,
+            simCtx,
+            true,
+          ),
         );
         const tmdbExtraItems = [];
         tmdbRawList.forEach((c) => {
           if (usedTmdbIds.has(String(c.id))) return;
           const cTitles = [c.title, c.name, c.original_title, c.original_name]
             .filter(Boolean)
-            .map(normTitle);
+            .map((t) => this.normTitle(t));
           if (cTitles.some((t) => seenTitles.has(t))) return;
           cTitles.forEach((t) => seenTitles.add(t));
           tmdbExtraItems.push(c);
@@ -3289,38 +2824,29 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           ...aniRecItems,
           ...tmdbExtraItems,
         ];
-        const fillGenres = (
+        const fillGenres = this._extractSimAniGenres(
           rootMedia.genres?.length
             ? rootMedia.genres
             : extraGenres.length
               ? extraGenres
-              : (data?.genres || []).map((g) =>
-                  typeof g === "object" ? g.name : g,
-                )
-        )
-          .filter((g) => g && g !== "Hentai" && g !== "Animation")
-          .slice(0, 2);
+              : data?.genres,
+        );
         let genreUsed = false;
         if (finalAnimeItems.length < 10 && !this.isAniRateLimited()) {
           const hasGenres = fillGenres.length > 0;
-          const fillQ =
-            "query ($p: Int, $pp: Int" +
-            (hasGenres ? ", $g: [String]" : "") +
-            ") { Page(page: $p, perPage: $pp) { pageInfo { hasNextPage } media(" +
-            (hasGenres ? "genre_in: $g, " : "") +
-            "type: ANIME, isAdult: false, sort: [POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]) { " +
-            recFields +
-            " } } }";
           const fillVars = hasGenres
             ? { p: 1, pp: 24, g: fillGenres }
             : { p: 1, pp: 24 };
-          const fillRes = await this.aniApi(fillQ, fillVars, false, {
-            priority: "low",
-          });
+          const fillRes = await this.aniApi(
+            this._aniGenreFillGql(hasGenres),
+            fillVars,
+            false,
+            { priority: "low" },
+          );
           const fillList = fillRes?.data?.Page?.media || [];
           for (const fm of fillList) {
             if (finalAnimeItems.length >= 15) break;
-            pushValidAniRec(fm, finalAnimeItems, false);
+            this._pushSimAniCandidate(fm, finalAnimeItems, simCtx, false);
           }
           if (fillList.length > 0) genreUsed = true;
         }
@@ -3338,25 +2864,7 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
       }
       if (realTmdbId) {
         const [tRec, tSim] = await tmdbPromise;
-        const fallbackList = [
-          ...(tRec?.results || []),
-          ...(tSim?.results || []),
-        ].filter(
-          (c) =>
-            c &&
-            c.id &&
-            !this.isBlocked(c, c.media_type || type) &&
-            String(c.id) !== String(realTmdbId),
-        );
-        const uniqueFallback = [];
-        const seenFIds = new Set();
-        fallbackList.forEach((c) => {
-          if (!seenFIds.has(String(c.id))) {
-            seenFIds.add(String(c.id));
-            c.media_type = c.media_type || type;
-            uniqueFallback.push(c);
-          }
-        });
+        const uniqueFallback = collectTmdbUnique(tRec, tSim, false);
         if (uniqueFallback.length > 0) {
           if (!aniId)
             this.lruSet(this.similarCache, cacheKey, uniqueFallback, "similar");
@@ -3385,29 +2893,20 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
       cwKw = isHero ? 9715 : isVamp ? "3133|3383" : null;
     }
     const tropeConfigs = [
-      {
-        kws: [1279, 11612, 13005, 14781, 188343, 40895],
-        fallback: "11612|13005|1279",
-      },
-      {
-        kws: [10909, 162813, 210596, 214780, 203173],
-        fallback: "10909|162813",
-      },
-      { kws: [6149, 9946, 11578, 14819, 186064], fallback: "6149|9946" },
+      [1279, 11612, 13005, 14781, 188343, 40895],
+      [10909, 162813, 210596, 214780, 203173],
+      [6149, 9946, 11578, 14819, 186064],
     ];
-    const matchedTrope = tropeConfigs.find((cfg) =>
-      kwIds.some((kid) => cfg.kws.includes(kid)),
+    const matchedTrope = tropeConfigs.find((kws) =>
+      kwIds.some((kid) => kws.includes(kid)),
     );
-    const hasMedical = kwIds.some((kid) =>
-      [1279, 11612, 13005, 14781, 188343, 40895].includes(kid),
-    );
+    const hasMedical = matchedTrope === tropeConfigs[0];
     const premiseKwParam = matchedTrope
-      ? matchedTrope.kws.filter((kid) => kwIds.includes(kid)).join("|") ||
-        matchedTrope.fallback
+      ? matchedTrope.filter((kid) => kwIds.includes(kid)).join("|")
       : null;
     const [recRes, simRes, col, cwRes, disc] = await Promise.all([
-      this.api(`/${type}/${id}/recommendations`, { page: page }),
-      this.api(`/${type}/${id}/similar`, { page: page }),
+      this.api(`/${type}/${id}/recommendations`, { page }),
+      this.api(`/${type}/${id}/similar`, { page }),
       colId
         ? this.api(`/collection/${colId}`).catch(() => null)
         : Promise.resolve(null),
@@ -3428,12 +2927,10 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     const checkCandidate = (item) =>
       this.isValidSimilarCandidate(item, data, type);
     const seenIds = new Set([String(id)]);
-    const targetGenreIds = (data?.genres || []).map((g) =>
-      typeof g === "object" ? g.id : g,
-    );
-    const franchiseItems = [];
-    const tropeItems = [];
-    const scoredCandidates = [];
+    const targetGenreIds = this.getGenreIds(data);
+    const franchiseItems = [],
+      tropeItems = [],
+      scoredCandidates = [];
     const collectCandidates = (items, targetList, customFilter = null) => {
       for (const it of items || []) {
         const sid = String(it.id);
@@ -3457,9 +2954,7 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
       );
       collectCandidates(parts, franchiseItems);
     }
-    if (cwRes?.results) {
-      collectCandidates(cwRes.results, franchiseItems);
-    }
+    if (cwRes?.results) collectCandidates(cwRes.results, franchiseItems);
     const allCandidates = [
       ...(recRes?.results || []),
       ...(simRes?.results || []),
@@ -3479,30 +2974,22 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
       ["the boys", "gen v"],
       ["big bang theory", "young sheldon"],
     ];
+    const tOver = (data?.overview || "").toLowerCase();
+    const spinRe = /spin[\s\-]?off|prequel|sequel|events of|world of|universe/i;
     for (const c of allCandidates) {
       if (seenIds.has(String(c.id)) || !checkCandidate(c)) continue;
       const cTitle = (c.title || c.name || "").toLowerCase();
       const cOver = (c.overview || "").toLowerCase();
-      const tOver = (data?.overview || "").toLowerCase();
       let isFranchise = false;
       if (
         targetTitle.includes(" ") &&
         targetTitle.length >= 8 &&
         (cTitle.includes(targetTitle) || targetTitle.includes(cTitle))
-      ) {
-        isFranchise = true;
-      }
-      if (
-        cOver &&
-        cOver.includes(targetTitle) &&
-        /spin[\s\-]?off|prequel|sequel|events of|world of|universe/i.test(cOver)
       )
         isFranchise = true;
-      if (
-        tOver &&
-        tOver.includes(cTitle) &&
-        /spin[\s\-]?off|prequel|sequel|events of|world of|universe/i.test(tOver)
-      )
+      if (cOver && cOver.includes(targetTitle) && spinRe.test(cOver))
+        isFranchise = true;
+      if (tOver && tOver.includes(cTitle) && spinRe.test(tOver))
         isFranchise = true;
       if (
         fGroups.some(
@@ -3510,18 +2997,15 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             g.some((k) => targetTitle.includes(k)) &&
             g.some((k) => cTitle.includes(k)),
         )
-      ) {
+      )
         isFranchise = true;
-      }
       if (isFranchise) {
         seenIds.add(String(c.id));
         c.media_type = type;
         franchiseItems.push(c);
       }
     }
-    if (disc?.results) {
-      collectCandidates(disc.results, tropeItems);
-    }
+    if (disc?.results) collectCandidates(disc.results, tropeItems);
     collectCandidates(
       recRes?.results,
       scoredCandidates,
@@ -3529,16 +3013,12 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     );
     collectCandidates(simRes?.results, scoredCandidates);
     scoredCandidates.sort((a, b) => {
-      const aG =
-        a.genre_ids ||
-        (a.genres || []).map((g) => (typeof g === "object" ? g.id : g)) ||
-        [];
-      const bG =
-        b.genre_ids ||
-        (b.genres || []).map((g) => (typeof g === "object" ? g.id : g)) ||
-        [];
-      const aMatch = aG.filter((g) => targetGenreIds.includes(g)).length;
-      const bMatch = bG.filter((g) => targetGenreIds.includes(g)).length;
+      const aMatch = this.getGenreIds(a).filter((g) =>
+        targetGenreIds.includes(g),
+      ).length;
+      const bMatch = this.getGenreIds(b).filter((g) =>
+        targetGenreIds.includes(g),
+      ).length;
       return bMatch - aMatch;
     });
     const finalItems = [...franchiseItems, ...tropeItems, ...scoredCandidates];
@@ -3590,6 +3070,7 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
       aniGenreDone: false,
       items: [],
     };
+    this.updateBackBtn("search");
     this.syncSimilarSearchHeader(type, title, isAniSim);
     const inp = this.$g("search-input");
     if (inp) {
@@ -3601,20 +3082,12 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     if (goBtn) goBtn.style.display = "none";
     this.toggleClearBtn("search-input", "main-clear-btn");
     this.updateSearchFilterBar();
-    const recentsEl = this.$g("search-recents");
-    if (recentsEl) {
-      recentsEl.innerHTML = "";
-      recentsEl.style.display = "none";
-    }
-    const sSugg = this.$g("search-suggestion");
-    if (sSugg) {
-      sSugg.innerHTML = "";
-      sSugg.style.display = "none";
-    }
+    ["search-recents", "search-suggestion"].forEach((gid) => {
+      this.$clear(gid);
+      this.$display(gid, "none");
+    });
     const grid = this.$g("search-grid");
-    if (grid)
-      grid.innerHTML =
-        '<div class="dots-loader"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>';
+    if (grid) grid.innerHTML = DOTS_HTML;
     this.forceScrollTop(false);
     await this.loadSimilarSearchPage(1, true);
     this.forceScrollTop(true);
@@ -3624,18 +3097,15 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     const grid = this.$g("search-grid");
     const syWrap = this.$g("search-year-sort-wrap");
     if (syWrap) syWrap.style.display = "none";
+    const toCards = (items) =>
+      items
+        .map((i) => this.buildCard(i, i.media_type || this.similarSearch.type))
+        .join("");
     if (Array.isArray(appendItems)) {
       if (grid)
         grid.querySelectorAll(".dots-loader").forEach((el) => el.remove());
       if (appendItems.length > 0 && grid) {
-        grid.insertAdjacentHTML(
-          "beforeend",
-          appendItems
-            .map((i) =>
-              this.buildCard(i, i.media_type || this.similarSearch.type),
-            )
-            .join(""),
-        );
+        grid.insertAdjacentHTML("beforeend", toCards(appendItems));
         this.markImgsLoaded(grid.querySelectorAll("img"));
       }
       return;
@@ -3644,9 +3114,7 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     if (list.length === 0) {
       grid.innerHTML = '<div class="msg-box">No similar items found.</div>';
     } else {
-      grid.innerHTML = list
-        .map((i) => this.buildCard(i, i.media_type || this.similarSearch.type))
-        .join("");
+      grid.innerHTML = toCards(list);
       this.markImgsLoaded(grid.querySelectorAll("img"));
     }
   },
@@ -3673,25 +3141,18 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             (String(id).startsWith("ani_")
               ? parseInt(String(id).replace("ani_", ""), 10)
               : null) ||
-            this.animeCache?.[String(id)]?.aniId ||
-            this.animeCache?.[`${id}_s1`]?.aniId ||
+            this.getShowAnimeInfo(id)?.aniId ||
             null;
           simState.aniGenres =
             meta.genres && meta.genres.length
               ? meta.genres
-              : (showData?.genres || [])
-                  .map((g) => (typeof g === "object" ? g.name : g))
-                  .filter((g) => g && g !== "Hentai" && g !== "Animation")
-                  .slice(0, 2);
+              : this._extractSimAniGenres(showData?.genres);
           simState.aniRecPage = 1;
           simState.aniRecDone = !simState.aniId || meta.recHasNext === false;
           simState.aniGenrePage = meta.genreUsed ? 1 : 0;
           simState.aniGenreDone = false;
           simState.totalPages = 20;
-          if (
-            typeof this.enrichAnimeTmdbPosters === "function" &&
-            results.some((i) => i && String(i.id).startsWith("ani_"))
-          ) {
+          if (results.some((i) => i && String(i.id).startsWith("ani_"))) {
             await this.enrichAnimeTmdbPosters(results);
             if (this.similarSearch !== simState) return;
           }
@@ -3705,271 +3166,178 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         simState.items = cleanResults;
         this.renderSimilarSearchResults();
         this.forceScrollTop(true);
-      } else if (simState.isAnime) {
-        if (gridEl && !gridEl.querySelector(".dots-loader")) {
-          const bLoader = document.createElement("div");
-          bLoader.className = "dots-loader sim-bottom-loader";
-          bLoader.style.cssText = "grid-column:1 / -1;padding:14px 0 24px;";
-          bLoader.innerHTML =
-            '<span class="dot"></span><span class="dot"></span><span class="dot"></span>';
-          gridEl.appendChild(bLoader);
-        }
-        const rem = this.getAniRateLimitRemainingMs();
-        if (rem > 5000) return;
-        await new Promise((r) => setTimeout(r, Math.max(3000, rem)));
-        if (
-          this.similarSearch !== simState ||
-          this.currentView !== "search" ||
-          this.isAniRateLimited()
-        )
-          return;
-        const normTitle = (s) =>
-          (s || "")
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "");
-        const getBase = (s) =>
-          (s || "")
-            .replace(
-              /\s*[:\-~]?\s*(?:(?:the\s+)?final\s+season|(?:[0-9]+(?:st|nd|rd|th)?|first|second|third|fourth|fifth|sixth)?\s*(?:season|cour|part)\s*(?:[0-9]+(?:st|nd|rd|th)?)?).*$/i,
-              "",
-            )
-            .replace(/\s+(?:[0-9]+|ii|iii|iv|v|vi|vii|viii)\s*$/i, "")
-            .replace(/\s*\((?:tv|ona|ova|special|season\s*\d+)\)\s*$/i, "")
-            .trim();
-        const isSeasonSequel = (s) => {
-          if (!s) return false;
-          if (
-            /\b(?:season\s*0*(?:[2-9]|\d{2,})|0*(?:[2-9]|\d{2,})(?:st|nd|rd|th)\s+season|(?:second|third|fourth|fifth|sixth|final)\s+season|part\s*0*(?:[2-9]|\d{2,})|cour\s*0*(?:[2-9]|\d{2,})|0*(?:[2-9]|\d{2,})(?:nd|rd|th)\s+(?:cour|part)|s0*(?:[2-9]|\d{2,}))\b/i.test(
-              s,
-            )
-          )
-            return true;
-          if (
-            /(?:[:\-]\s*|\s+)(?:ii|iii|iv|v|vi|vii|viii|ix|x|[2-9])\s*$/i.test(
-              s,
-            )
-          )
-            return true;
-          return false;
-        };
-        const validFormats = [
-          "TV",
-          "TV_SHORT",
-          "MOVIE",
-          "OVA",
-          "ONA",
-          "SPECIAL",
-        ];
-        const maxYear = new Date().getFullYear() + 1;
-        const isFutureDate = (sd) =>
-          !sd?.year ||
-          sd.year > maxYear ||
-          new Date(sd.year, (sd.month || 1) - 1, sd.day || 1) > new Date();
-        const seenIds = new Set(
-          (simState.items || []).map((i) => String(i.id)),
-        );
-        const seenAniIds = new Set();
-        const seenTitles = new Set();
-        const seenBases = new Set();
-        const rootBases = new Set(
-          [
-            showData?.title,
-            showData?.name,
-            showData?.original_title,
-            showData?.original_name,
-          ]
-            .filter(Boolean)
-            .map((t) => normTitle(getBase(t)))
-            .filter(Boolean),
-        );
-        seenIds.add(String(id));
-        if (simState.aniId) seenAniIds.add(Number(simState.aniId));
-        (simState.items || []).forEach((it) => {
-          if (it.ani_id) seenAniIds.add(Number(it.ani_id));
-          [it.title, it.name, it.romaji, it.original_title, it.original_name]
-            .filter(Boolean)
-            .forEach((t) => {
-              seenTitles.add(normTitle(t));
-              const b = normTitle(getBase(t));
-              if (b) seenBases.add(b);
-            });
-        });
-        const aniSimFields =
-          "id idMal format status isAdult episodes season seasonYear countryOfOrigin genres averageScore startDate { year month day } title { romaji english userPreferred } coverImage { extraLarge large medium }";
-        const isCancelled = () =>
-          this.similarSearch !== simState || this.currentView !== "search";
-        const nextResults = [];
-        const pushMedia = (m) => {
-          if (
-            !m ||
-            !m.id ||
-            seenAniIds.has(m.id) ||
-            seenIds.has("ani_" + m.id) ||
-            !validFormats.includes(m.format)
-          )
-            return;
-          if (m.isAdult || (m.genres && m.genres.includes("Hentai"))) return;
-          if (this.isKr3dKidsAni && this.isKr3dKidsAni(m)) return;
-          if (
-            m.status === "CANCELLED" ||
-            m.status === "NOT_YET_RELEASED" ||
-            isFutureDate(m.startDate)
-          )
-            return;
-          const rawTitles = [
-            m.title?.english,
-            m.title?.romaji,
-            m.title?.userPreferred,
-          ].filter(Boolean);
-          if (
-            m.format !== "MOVIE" &&
-            rawTitles.some((rt) => isSeasonSequel(rt))
-          )
-            return;
-          const mTitles = rawTitles.map(normTitle);
-          if (mTitles.some((t) => seenTitles.has(t))) return;
-          const mBases = rawTitles
-            .map((rt) => normTitle(getBase(rt)))
-            .filter(Boolean);
-          if (
-            mBases.some(
-              (b) =>
-                seenBases.has(b) ||
-                Array.from(rootBases).some(
-                  (rb) => rb.length >= 4 && (b === rb || b.startsWith(rb)),
-                ),
-            )
-          )
-            return;
-          seenAniIds.add(m.id);
-          seenIds.add("ani_" + m.id);
-          mTitles.forEach((t) => seenTitles.add(t));
-          if (["TV", "TV_SHORT", "ONA"].includes(m.format))
-            mBases.forEach((b) => seenBases.add(b));
-          const card = this.toAniCard(m, m.format === "MOVIE");
-          if (
-            card &&
-            card.poster_path &&
-            !this.isBlocked(card, card.media_type)
-          )
-            nextResults.push(card);
-        };
-        if (
-          !simState.aniRecDone &&
-          simState.aniId &&
-          !this.isAniRateLimited()
-        ) {
-          const nextRP = (simState.aniRecPage || 1) + 1;
-          const recQ =
-            "query ($id: Int, $p: Int) { Media(id: $id, type: ANIME) { recommendations(page: $p, perPage: 25, sort: [RATING_DESC]) { pageInfo { hasNextPage } nodes { mediaRecommendation { " +
-            aniSimFields +
-            " } } } } }";
-          const rRes = await this.aniApi(
-            recQ,
-            { id: Number(simState.aniId), p: nextRP },
-            false,
-            { priority: "low", isCancelled },
-          );
-          if (isCancelled()) return;
-          const rData = rRes?.data?.Media?.recommendations;
-          if (rData) {
-            simState.aniRecPage = nextRP;
-            simState.aniRecDone = !rData.pageInfo?.hasNextPage;
-            (rData.nodes || []).forEach((n) =>
-              pushMedia(n?.mediaRecommendation),
-            );
-          } else if (this.isAniRateLimited()) {
-            return;
-          } else {
-            simState.aniRecDone = true;
-          }
-        }
-        if (
-          nextResults.length < 8 &&
-          !simState.aniGenreDone &&
-          !this.isAniRateLimited()
-        ) {
-          const nextGP = (simState.aniGenrePage || 0) + 1;
-          const gList = simState.aniGenres || [];
-          const hasG = gList.length > 0;
-          const gQ =
-            "query ($p: Int, $pp: Int" +
-            (hasG ? ", $g: [String]" : "") +
-            ") { Page(page: $p, perPage: $pp) { pageInfo { hasNextPage } media(" +
-            (hasG ? "genre_in: $g, " : "") +
-            "type: ANIME, isAdult: false, sort: [POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]) { " +
-            aniSimFields +
-            " } } }";
-          const gVars = hasG
-            ? { p: nextGP, pp: 24, g: gList }
-            : { p: nextGP, pp: 24 };
-          const gRes = await this.aniApi(gQ, gVars, false, {
-            priority: "low",
-            isCancelled,
-          });
-          if (isCancelled()) return;
-          const gPage = gRes?.data?.Page;
-          if (gPage) {
-            simState.aniGenrePage = nextGP;
-            simState.aniGenreDone = !gPage.pageInfo?.hasNextPage;
-            (gPage.media || []).forEach((m) => pushMedia(m));
-          } else if (this.isAniRateLimited()) {
-            return;
-          } else {
-            simState.aniGenreDone = true;
-          }
-        }
-        if (
-          nextResults.length > 0 &&
-          typeof this.enrichAnimeTmdbPosters === "function"
-        ) {
-          await this.enrichAnimeTmdbPosters(nextResults);
-          if (isCancelled()) return;
-        }
-        const cleanNext = nextResults.filter((i) => i && !i._blockedByTmdb);
-        simState.page = page;
-        simState.items = [...(simState.items || []), ...cleanNext];
-        if (simState.aniRecDone && simState.aniGenreDone)
-          simState.totalPages = page;
-        this.renderSimilarSearchResults(cleanNext);
       } else {
         if (gridEl && !gridEl.querySelector(".dots-loader")) {
           const bLoader = document.createElement("div");
           bLoader.className = "dots-loader sim-bottom-loader";
           bLoader.style.cssText = "grid-column:1 / -1;padding:14px 0 24px;";
-          bLoader.innerHTML =
-            '<span class="dot"></span><span class="dot"></span><span class="dot"></span>';
+          bLoader.innerHTML = DOTS_HTML;
           gridEl.appendChild(bLoader);
         }
-        const recData = await this.api(`/${type}/${id}/recommendations`, {
-          page: page,
-        });
-        if (this.similarSearch !== simState) return;
-        simState.page = page;
-        simState.totalPages = (recData && recData.total_pages) || 1;
-        const normT = (s) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-        const seenIds = new Set(
-          (simState.items || []).map((i) => String(i.id)),
-        );
-        const seenTitles = new Set(
-          (simState.items || [])
-            .map((i) => normT(i.title || i.name))
-            .filter(Boolean),
-        );
-        seenIds.add(String(id));
-        const baseShow = showData || this.currentShow;
-        const nextResults = (recData?.results || []).filter((i) => {
+        if (simState.isAnime) {
+          const rem = this.getAniRateLimitRemainingMs();
+          if (rem > 5000) return;
+          await new Promise((r) => setTimeout(r, Math.max(3000, rem)));
           if (
-            seenIds.has(String(i.id)) ||
-            seenTitles.has(normT(i.title || i.name))
+            this.similarSearch !== simState ||
+            this.currentView !== "search" ||
+            this.isAniRateLimited()
           )
+            return;
+          const seenIds = new Set(
+            (simState.items || []).map((i) => String(i.id)),
+          );
+          const seenAniIds = new Set();
+          const seenTitles = new Set();
+          const seenBases = new Set();
+          const rootBases = new Set(
+            [
+              showData?.title,
+              showData?.name,
+              showData?.original_title,
+              showData?.original_name,
+            ]
+              .filter(Boolean)
+              .map((t) => this.normTitle(this.getAnimeBaseTitle(t)))
+              .filter(Boolean),
+          );
+          seenIds.add(String(id));
+          if (simState.aniId) seenAniIds.add(Number(simState.aniId));
+          (simState.items || []).forEach((it) => {
+            if (it.ani_id) seenAniIds.add(Number(it.ani_id));
+            [it.title, it.name, it.romaji, it.original_title, it.original_name]
+              .filter(Boolean)
+              .forEach((t) => {
+                seenTitles.add(this.normTitle(t));
+                const b = this.normTitle(this.getAnimeBaseTitle(t));
+                if (b) seenBases.add(b);
+              });
+          });
+          const isCancelled = () =>
+            this.similarSearch !== simState || this.currentView !== "search";
+          const nextResults = [];
+          const simCtx = {
+            seenIds,
+            seenAniIds,
+            seenTitles,
+            seenBases,
+            rootBases,
+            maxYear: new Date().getFullYear() + 1,
+          };
+          const runAniSimStep = async (
+            q,
+            vars,
+            pageKey,
+            doneKey,
+            nextP,
+            extractPage,
+            collectItems,
+          ) => {
+            const res = await this.aniApi(q, vars, false, {
+              priority: "low",
+              isCancelled,
+            });
+            if (isCancelled()) return true;
+            const pg = extractPage(res);
+            if (pg) {
+              simState[pageKey] = nextP;
+              simState[doneKey] = !pg.pageInfo?.hasNextPage;
+              collectItems(pg);
+              return false;
+            }
+            if (this.isAniRateLimited()) return true;
+            simState[doneKey] = true;
             return false;
-          return this.isValidSimilarCandidate(i, baseShow, type);
-        });
-        simState.items = [...(simState.items || []), ...nextResults];
-        this.renderSimilarSearchResults(nextResults);
+          };
+          if (
+            !simState.aniRecDone &&
+            simState.aniId &&
+            !this.isAniRateLimited()
+          ) {
+            const nextRP = (simState.aniRecPage || 1) + 1;
+            if (
+              await runAniSimStep(
+                this._aniRecGql("$p"),
+                { id: Number(simState.aniId), p: nextRP },
+                "aniRecPage",
+                "aniRecDone",
+                nextRP,
+                (r) => r?.data?.Media?.recommendations,
+                (pg) =>
+                  (pg.nodes || []).forEach((n) =>
+                    this._pushSimAniCandidate(
+                      n?.mediaRecommendation,
+                      nextResults,
+                      simCtx,
+                      false,
+                    ),
+                  ),
+              )
+            )
+              return;
+          }
+          if (
+            nextResults.length < 8 &&
+            !simState.aniGenreDone &&
+            !this.isAniRateLimited()
+          ) {
+            const nextGP = (simState.aniGenrePage || 0) + 1;
+            const gList = simState.aniGenres || [];
+            const hasG = gList.length > 0;
+            if (
+              await runAniSimStep(
+                this._aniGenreFillGql(hasG),
+                hasG ? { p: nextGP, pp: 24, g: gList } : { p: nextGP, pp: 24 },
+                "aniGenrePage",
+                "aniGenreDone",
+                nextGP,
+                (r) => r?.data?.Page,
+                (pg) =>
+                  (pg.media || []).forEach((m) =>
+                    this._pushSimAniCandidate(m, nextResults, simCtx, false),
+                  ),
+              )
+            )
+              return;
+          }
+          if (nextResults.length > 0) {
+            await this.enrichAnimeTmdbPosters(nextResults);
+            if (isCancelled()) return;
+          }
+          const cleanNext = nextResults.filter((i) => i && !i._blockedByTmdb);
+          simState.page = page;
+          simState.items = [...(simState.items || []), ...cleanNext];
+          if (simState.aniRecDone && simState.aniGenreDone)
+            simState.totalPages = page;
+          this.renderSimilarSearchResults(cleanNext);
+        } else {
+          const recData = await this.api(`/${type}/${id}/recommendations`, {
+            page: page,
+          });
+          if (this.similarSearch !== simState) return;
+          simState.page = page;
+          simState.totalPages = (recData && recData.total_pages) || 1;
+          const seenIds = new Set(
+            (simState.items || []).map((i) => String(i.id)),
+          );
+          const seenTitles = new Set(
+            (simState.items || [])
+              .map((i) => this.normTitle(i.title || i.name))
+              .filter(Boolean),
+          );
+          seenIds.add(String(id));
+          const baseShow = showData || this.currentShow;
+          const nextResults = (recData?.results || []).filter((i) => {
+            if (
+              seenIds.has(String(i.id)) ||
+              seenTitles.has(this.normTitle(i.title || i.name))
+            )
+              return false;
+            return this.isValidSimilarCandidate(i, baseShow, type);
+          });
+          simState.items = [...(simState.items || []), ...nextResults];
+          this.renderSimilarSearchResults(nextResults);
+        }
       }
     } finally {
       if (gridEl)
@@ -3991,25 +3359,47 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
   clearSimilarSearch: function () {
     this.similarSearch = null;
     this.similarScrollPos = 0;
-    const wrapEl = this.$g("similar-search-badge-wrap");
-    if (wrapEl) wrapEl.style.display = "none";
-    const syWrap = this.$g("search-year-sort-wrap");
-    if (syWrap) syWrap.style.display = "none";
-    const inp = this.$g("search-input");
-    if (inp) inp.style.display = "";
+    this.updateBackBtn("search");
+    this.$display("similar-search-badge-wrap", "none");
+    this.$display("search-year-sort-wrap", "none");
+    this.$display("search-input", "");
     const goBtn = document.querySelector("#view-search .btn-search-go");
     if (goBtn) goBtn.style.display = "";
-    this.$g("search-grid").innerHTML = "";
+    this.$clear("search-grid");
     this.restorePreviousSearchState(true);
+  },
+  VALID_SEASONS: {
+    WINTER: "Winter",
+    SPRING: "Spring",
+    SUMMER: "Summer",
+    FALL: "Fall",
+  },
+  _patchAnimeSeasonCache: function (
+    showId,
+    sNum,
+    seasonName,
+    yrVal,
+    airDate,
+    fromEp,
+    fromEpOnRoot = false,
+  ) {
+    if (!this.animeCache) this.animeCache = {};
+    const sKey = `${showId}_s${sNum}`;
+    const yrInt = yrVal ? parseInt(yrVal, 10) : null;
+    [sKey, ...(Number(sNum) === 1 ? [String(showId)] : [])].forEach((k) => {
+      const cObj = this.animeCache[k] || (this.animeCache[k] = {});
+      if (seasonName) cObj.season = seasonName.toUpperCase();
+      if (yrInt) cObj.seasonYear = yrInt;
+      if (airDate) {
+        cObj.airDate = airDate;
+        if (fromEp && (k === sKey || fromEpOnRoot)) cObj.fromEpisode = true;
+      }
+    });
   },
   renderSeasonCards: function (seasons, activeSeason, data) {
     if (this.animeDotsTimer) {
       clearTimeout(this.animeDotsTimer);
       this.animeDotsTimer = null;
-    }
-    if (this.animeDelayTimer) {
-      clearTimeout(this.animeDelayTimer);
-      this.animeDelayTimer = null;
     }
     const seasonsHeader = this.$g("si-seasons-header");
     if (seasonsHeader) seasonsHeader.style.display = "";
@@ -4021,38 +3411,16 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         ? this.getImg(data.backdrop_path, "backdrop")
         : "";
     const showYear = data ? this.getItemYear(data) : "";
-    const isAnim = Boolean(
-      data?.is_anime ||
-      data?.is_anilist ||
-      data?.isAnime ||
-      (data?.genres || []).some(
-        (g) => g.id === 16 || (g.name && g.name.toLowerCase() === "animation"),
-      ),
-    );
-    const isJapan = this.hasCountryOrigin
-      ? this.hasCountryOrigin(data, "JP", "Japan", "ja")
-      : true;
     const isAnime = Boolean(
       data?.isAnime ||
       data?.is_anilist ||
-      (isAnim && isJapan) ||
-      (this.isAnimeItem && this.isAnimeItem(data)),
+      (this.isAnimationItem(data) &&
+        this.hasCountryOrigin(data, "JP", "Japan", "ja")) ||
+      this.isAnimeItem(data),
     );
-    const isMultiSeasonTmdb = Boolean(
-      data?.seasons &&
-      data.seasons.filter((s) => (s.season_number || s.season) > 0).length > 1,
-    );
-    const curShowAnimeInfo =
-      this.currentAnimeInfo &&
-      (!this.currentAnimeInfo._showId ||
-        String(this.currentAnimeInfo._showId) === String(data?.id))
-        ? this.currentAnimeInfo
-        : null;
-    const allSeqChain =
-      curShowAnimeInfo?.sequelChain ||
-      this.animeCache?.[`${data?.id}_s1`]?.sequelChain ||
-      this.animeCache?.[String(data?.id)]?.sequelChain ||
-      null;
+    const isMultiSeasonTmdb = this.isMultiSeasonTmdbShow(data);
+    const curShowAnimeInfo = this.getShowAnimeInfo(data?.id);
+    const allSeqChain = curShowAnimeInfo?.sequelChain || null;
     const seqChain = !isMultiSeasonTmdb ? allSeqChain : null;
     const lastPlayedS = this.getLastPlayedSeason(data);
     const singleAnimeFmt =
@@ -4061,6 +3429,11 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             data?.format || curShowAnimeInfo?.animeFormat || data?.type || "",
           ).toUpperCase()
         : "";
+    const pickSeason = (v) => {
+      const k = String(v || "").toUpperCase();
+      return this.VALID_SEASONS[k] ? k : "";
+    };
+    let cachedAnime = false;
     grid.innerHTML = (seasons || [])
       .map((s) => {
         const sNum = parseInt(s.season_number || s.season || s, 10) || 1;
@@ -4080,25 +3453,16 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         }
         if (!sYear && showYear && (isMultiSeasonTmdb || sNum === 1))
           sYear = showYear;
+        const sCache =
+          this.animeCache?.[`${data?.id}_s${sNum}`] ||
+          (sNum === 1 ? this.animeCache?.[String(data?.id)] : null);
+        const chainEntry = (seqChain || []).find(
+          (e) => (e.season || 1) === sNum,
+        );
+        const tmdbS = (data?.seasons || []).find(
+          (ts) => (ts.season_number || ts.season) == sNum,
+        );
         if (isAnime) {
-          const VALID_SEASONS = {
-            WINTER: "Winter",
-            SPRING: "Spring",
-            SUMMER: "Summer",
-            FALL: "Fall",
-          };
-          const sCache =
-            this.animeCache?.[`${data?.id}_s${sNum}`] ||
-            (sNum === 1
-              ? this.animeCache?.[`${data?.id}_s1`] ||
-                this.animeCache?.[String(data?.id)]
-              : null);
-          const chainEntry = (seqChain || []).find(
-            (e) => (e.season || 1) === sNum,
-          );
-          const tmdbS = (data?.seasons || []).find(
-            (ts) => (ts.season_number || ts.season) == sNum,
-          );
           const ep1AirDate =
             s.episodes?.[0]?.air_date ||
             this.episodeCache?.[`${data?.id}_s${sNum}`]?.episodes?.[0]
@@ -4112,90 +3476,64 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
             ep1AirDate ||
             (isMultiSeasonTmdb ? null : chainEntry?.air_date) ||
             null;
-          let airMonth = null;
-          let airYear = null;
-          if (effectiveAirDate && typeof effectiveAirDate === "string") {
-            const parts = effectiveAirDate.split("-");
-            if (parts.length >= 1) airYear = parseInt(parts[0], 10) || null;
-            if (parts.length >= 2) airMonth = parseInt(parts[1], 10) || null;
-          }
-          if (!airMonth && s.startDate?.month) airMonth = s.startDate.month;
-          if (!airYear && s.startDate?.year) airYear = s.startDate.year;
-          if (!airMonth && chainEntry?.startDate?.month)
-            airMonth = chainEntry.startDate.month;
-          if (!airYear && chainEntry?.startDate?.year)
-            airYear = chainEntry.startDate.year;
-          let seasonName = "";
+          const parts =
+            effectiveAirDate && typeof effectiveAirDate === "string"
+              ? effectiveAirDate.split("-")
+              : [];
+          let airYear = parseInt(parts[0], 10) || null;
+          let airMonth = parseInt(parts[1], 10) || null;
+          [s.startDate, chainEntry?.startDate].forEach((sd) => {
+            if (!airMonth && sd?.month) airMonth = sd.month;
+            if (!airYear && sd?.year) airYear = sd.year;
+          });
           const candidateSeason = String(
             s.broadcastSeason ||
-              (VALID_SEASONS[String(s.season).toUpperCase()] ? s.season : "") ||
+              pickSeason(s.season) ||
               (sCache?.fromEpisode || !isMultiSeasonTmdb
                 ? sCache?.season
                 : "") ||
               chainEntry?.broadcastSeason ||
-              (VALID_SEASONS[String(chainEntry?.season).toUpperCase()]
-                ? chainEntry.season
-                : "") ||
+              pickSeason(chainEntry?.season) ||
               "",
           )
             .trim()
             .toUpperCase();
-          if (VALID_SEASONS[candidateSeason]) {
-            seasonName = VALID_SEASONS[candidateSeason];
-          } else if (airMonth) {
-            if (airMonth >= 1 && airMonth <= 3) seasonName = "Winter";
-            else if (airMonth >= 4 && airMonth <= 6) seasonName = "Spring";
-            else if (airMonth >= 7 && airMonth <= 9) seasonName = "Summer";
-            else if (airMonth >= 10 && airMonth <= 12) seasonName = "Fall";
-          }
+          const seasonName =
+            this.VALID_SEASONS[candidateSeason] ||
+            (airMonth ? this.getSeasonNameByMonth(airMonth) : "");
           const yrVal =
             airYear ||
-            s.startDate?.year ||
             chainEntry?.startDate?.year ||
-            (VALID_SEASONS[candidateSeason] &&
+            (this.VALID_SEASONS[candidateSeason] &&
             (sCache?.fromEpisode || !isMultiSeasonTmdb)
               ? sCache?.seasonYear
               : null) ||
             sYear ||
-            (data ? this.getItemYear(data) : "");
-          if (seasonName && yrVal) {
-            sYear = `${seasonName} ${yrVal}`;
-          } else if (yrVal) {
-            sYear = String(yrVal);
-          }
+            showYear;
+          if (seasonName && yrVal) sYear = `${seasonName} ${yrVal}`;
+          else if (yrVal) sYear = String(yrVal);
           if (data?.id && sNum) {
-            if (!this.animeCache) this.animeCache = {};
-            const sKey = `${data.id}_s${sNum}`;
-            if (!this.animeCache[sKey]) this.animeCache[sKey] = {};
-            if (seasonName)
-              this.animeCache[sKey].season = seasonName.toUpperCase();
-            if (yrVal) this.animeCache[sKey].seasonYear = parseInt(yrVal, 10);
-            if (effectiveAirDate) {
-              this.animeCache[sKey].airDate = effectiveAirDate;
-              if (ep1AirDate) this.animeCache[sKey].fromEpisode = true;
-            }
-            if (sNum === 1) {
-              if (!this.animeCache[String(data.id)])
-                this.animeCache[String(data.id)] = {};
-              if (seasonName)
-                this.animeCache[String(data.id)].season =
-                  seasonName.toUpperCase();
-              if (yrVal)
-                this.animeCache[String(data.id)].seasonYear = parseInt(
-                  yrVal,
-                  10,
-                );
-              if (effectiveAirDate)
-                this.animeCache[String(data.id)].airDate = effectiveAirDate;
-            }
-            this.persistCache("anime");
+            this._patchAnimeSeasonCache(
+              data.id,
+              sNum,
+              seasonName,
+              yrVal,
+              effectiveAirDate,
+              Boolean(ep1AirDate),
+              false,
+            );
+            cachedAnime = true;
           }
         }
-        const tmdbSeasonObj = (data?.seasons || []).find(
-          (ts) => (ts.season_number || ts.season) == (s._tmdbSeason || sNum),
-        );
+        const tmdbSeasonObj =
+          s._tmdbSeason && s._tmdbSeason != sNum
+            ? (data?.seasons || []).find(
+                (ts) => (ts.season_number || ts.season) == s._tmdbSeason,
+              )
+            : tmdbS;
         const matchedAniEntry =
           s._aniEntry ||
+          chainEntry ||
           (allSeqChain || []).find((e) => (e.season || 1) === sNum);
         const seasonPosterRaw =
           isAnime && matchedAniEntry?.poster_path
@@ -4206,11 +3544,9 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
               "";
         const bgImg =
           (seasonPosterRaw ? this.getImg(seasonPosterRaw, "poster") : "") ||
-          showPoster ||
-          (data?.backdrop_path
-            ? this.getImg(data.backdrop_path, "backdrop")
-            : "");
+          showPoster;
         const isSel = lastPlayedS !== null && sNum === lastPlayedS;
+        const selCls = isSel ? " selected" : "";
         const safeTitle = sName.replace(/"/g, "&quot;");
         const sLen = sName.length;
         const sizeCls =
@@ -4226,9 +3562,10 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         const imgTag = bgImg
           ? `<img src="${bgImg}" class="si-season-img" loading="lazy" onload="this.classList.add('loaded')">`
           : "";
-        return `<div class="si-season-card${isSel ? " selected" : ""}" data-season-num="${sNum}" onclick="app.selectSeasonCard(${sNum})">${imgTag}<div class="si-season-card-content"><div class="si-season-title${sizeCls}">${safeTitle}</div><div class="si-season-year">${sYear || ""}</div></div></div>`;
+        return `<div class="si-season-card${selCls}" data-season-num="${sNum}" onclick="app.selectSeasonCard(${sNum})">${imgTag}<div class="si-season-card-content"><div class="si-season-title${sizeCls}">${safeTitle}</div><div class="si-season-year">${sYear || ""}</div></div></div>`;
       })
       .join("");
+    if (cachedAnime) this.persistCache("anime");
     this.applySeasonViewMode();
     if (isAnime && data?.id) {
       const unresolved = (seasons || [])
@@ -4240,47 +3577,19 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           );
           if (tmdbS?.air_date) return false;
           const sCache = this.animeCache?.[`${data.id}_s${sNum}`];
-          if (sCache?.fromEpisode && sCache?.season && sCache?.seasonYear)
-            return false;
-          return true;
+          return !(sCache?.fromEpisode && sCache?.season && sCache?.seasonYear);
         });
-      if (unresolved.length > 0) {
+      if (unresolved.length > 0)
         this.resolveAnimeSeasonDates(data.id, unresolved);
-      }
     }
   },
   applyAnimeSeasonDate: function (showId, sNum, dateStr, persist = true) {
     if (!showId || !dateStr || typeof dateStr !== "string") return false;
     const parts = dateStr.split("-");
     const yr = parseInt(parts[0], 10);
-    const mo = parseInt(parts[1], 10);
-    const sName =
-      mo >= 1 && mo <= 3
-        ? "Winter"
-        : mo >= 4 && mo <= 6
-          ? "Spring"
-          : mo >= 7 && mo <= 9
-            ? "Summer"
-            : mo >= 10 && mo <= 12
-              ? "Fall"
-              : "";
+    const sName = this.getSeasonNameByMonth(parseInt(parts[1], 10));
     if (!sName || !yr) return false;
-    if (!this.animeCache) this.animeCache = {};
-    const patch = {
-      season: sName.toUpperCase(),
-      seasonYear: yr,
-      airDate: dateStr,
-      fromEpisode: true,
-    };
-    const sKey = `${showId}_s${sNum}`;
-    this.animeCache[sKey] = Object.assign(this.animeCache[sKey] || {}, patch);
-    if (Number(sNum) === 1) {
-      const rootKey = String(showId);
-      this.animeCache[rootKey] = Object.assign(
-        this.animeCache[rootKey] || {},
-        patch,
-      );
-    }
+    this._patchAnimeSeasonCache(showId, sNum, sName, yr, dateStr, true, true);
     if (persist) this.persistCache("anime");
     const cardEl =
       this.currentShow && String(this.currentShow.id) === String(showId)
@@ -4306,37 +3615,20 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
       this.currentShow && String(this.currentShow.id) === String(showId)
         ? this.currentShow
         : this.getShowDetailsCache(`tv_${showId}`)?.data || null;
-    const isMultiSeasonTmdb = Boolean(
-      showData?.seasons &&
-      showData.seasons.filter((s) => (s.season_number || s.season) > 0).length >
-        1,
-    );
-    if (!isMultiSeasonTmdb) {
+    if (!this.isMultiSeasonTmdbShow(showData)) {
       const s1Data = await this.fetchSeasonEpisodes(showId, 1);
       const eps = s1Data?.episodes || [];
       if (eps.length === 0) return;
-      const curShowAnimeInfo =
-        this.currentAnimeInfo &&
-        (!this.currentAnimeInfo._showId ||
-          String(this.currentAnimeInfo._showId) === String(showId))
-          ? this.currentAnimeInfo
-          : null;
-      const seqChain =
-        curShowAnimeInfo?.sequelChain ||
-        this.animeCache?.[`${showId}_s1`]?.sequelChain ||
-        this.animeCache?.[String(showId)]?.sequelChain ||
-        null;
+      const seqChain = this.getShowAnimeInfo(showId)?.sequelChain || null;
       let updated = false;
       seasonNums.forEach((sNum) => {
         const epForSeason =
-          eps.find((ep) => {
-            if (!seqChain || seqChain.length <= 1)
-              return ep.episode_number === 1;
-            return (
-              this.resolveAnimeSequelEp(ep.episode_number, seqChain).season ===
-              sNum
-            );
-          }) || (sNum === 1 ? eps[0] : null);
+          eps.find((ep) =>
+            !seqChain || seqChain.length <= 1
+              ? ep.episode_number === 1
+              : this.resolveAnimeSequelEp(ep.episode_number, seqChain)
+                  .season === sNum,
+          ) || (sNum === 1 ? eps[0] : null);
         if (
           this.applyAnimeSeasonDate(showId, sNum, epForSeason?.air_date, false)
         )
@@ -4348,13 +3640,16 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     for (let i = 0; i < seasonNums.length; i += 3) {
       if (!this.currentShow || String(this.currentShow.id) !== String(showId))
         return;
-      const batch = seasonNums.slice(i, i + 3);
       await Promise.all(
-        batch.map(async (sNum) => {
+        seasonNums.slice(i, i + 3).map(async (sNum) => {
           try {
             const sData = await this.fetchSeasonEpisodes(showId, sNum);
-            const ep1Date = sData?.episodes?.[0]?.air_date || sData?.air_date;
-            this.applyAnimeSeasonDate(showId, sNum, ep1Date, true);
+            this.applyAnimeSeasonDate(
+              showId,
+              sNum,
+              sData?.episodes?.[0]?.air_date || sData?.air_date,
+              true,
+            );
           } catch (e) {}
         }),
       );
@@ -4362,8 +3657,9 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
   },
   getLastPlayedSeason: function (data = this.currentShow) {
     if (!data) return null;
-    const hist = this.getHistory();
-    const showInHist = hist.find((x) => String(x.id) === String(data.id));
+    const showInHist = this.getHistory().find(
+      (x) => String(x.id) === String(data.id),
+    );
     if (
       !showInHist ||
       showInHist.last_season === undefined ||
@@ -4376,16 +3672,9 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     ) {
       return parseInt(showInHist.last_hybrid_season, 10);
     }
-    const isMultiSeasonTmdb = Boolean(
-      data.seasons &&
-      data.seasons.filter((s) => (s.season_number || s.season) > 0).length > 1,
-    );
-    const animeInfo =
-      this.getShowAnimeInfo(data.id) ||
-      (this.animeCache
-        ? this.animeCache[`${data.id}_s1`] || this.animeCache[String(data.id)]
-        : null);
-    const seqChain = !isMultiSeasonTmdb ? animeInfo?.sequelChain || null : null;
+    const seqChain = !this.isMultiSeasonTmdbShow(data)
+      ? this.getShowAnimeInfo(data.id)?.sequelChain || null
+      : null;
     if (seqChain && seqChain.length > 1 && showInHist.last_episode) {
       return this.resolveAnimeSequelEp(showInHist.last_episode, seqChain)
         .season;
@@ -4425,11 +3714,9 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
         ? this.getShowDetailsCache("tv_" + idStr)?.data ||
           this.getShowDetailsCache(idStr)?.data
         : null);
-    const animeInfo =
-      (this.getShowAnimeInfo ? this.getShowAnimeInfo(idStr) : null) ||
-      (this.animeCache
-        ? this.animeCache[idStr + "_s1"] || this.animeCache[idStr]
-        : null);
+    const animeInfo = this.getShowAnimeInfo
+      ? this.getShowAnimeInfo(idStr)
+      : null;
     const seqChain = animeInfo?.sequelChain || null;
     const tmdbSeasons = (sData?.seasons || []).filter(
       (s) =>
@@ -4472,57 +3759,41 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
     if (!playBtn || !this.currentShow) return;
     const data = this.currentShow;
     const id = data.id;
-    const type = data.media_type || (data.seasons ? "tv" : "movie") || "tv";
-    const hist = this.getHistory();
-    const showInHist = hist.find(
-      (x) =>
-        String(x.id) === String(id) ||
-        (data.id && String(x.id) === String(data.id)),
+    const type = data.media_type || (data.seasons ? "tv" : "movie");
+    const showInHist = this.getHistory().find(
+      (x) => String(x.id) === String(id),
     );
-    const applyResumeBar = (pct) => {
+    const setBtnState = (isResume, label, pct) => {
+      playBtn.innerHTML =
+        (isResume ? PAUSE_BTN_SVG(17, 17) : PLAY_BTN_SVG(17, 17)) +
+        "<span>" +
+        label +
+        "</span>";
       const hasPct = pct > 0;
       playBtn.classList.toggle("has-resume-progress", hasPct);
       if (hasPct) playBtn.style.setProperty("--resume-pct", pct + "%");
       else playBtn.style.removeProperty("--resume-pct");
     };
     if (type === "movie") {
-      const movieInHist =
-        showInHist ||
-        hist.find(
-          (x) =>
-            String(x.id) === String(id) ||
-            (data && String(x.id) === String(data.id)),
-        );
-      const movieLbl = movieInHist
-        ? typeof this.getMovieResumeLabel === "function"
-          ? this.getMovieResumeLabel(id, data)
-          : "Resume Movie"
+      const movieLbl = showInHist
+        ? this.getMovieResumeLabel(id, data)
         : "Play Movie";
-      const movieSvg = movieInHist
-        ? PAUSE_BTN_SVG(17, 17)
-        : PLAY_BTN_SVG(17, 17);
-      playBtn.innerHTML = movieSvg + "<span>" + movieLbl + "</span>";
-      const moviePct =
-        movieInHist && typeof this.getWatchProgressPercent === "function"
-          ? this.getWatchProgressPercent(id, "movie", null, null, data)
-          : 0;
-      applyResumeBar(moviePct);
+      const moviePct = showInHist
+        ? this.getWatchProgressPercent(id, "movie", null, null, data)
+        : 0;
+      setBtnState(Boolean(showInHist), movieLbl, moviePct);
       playBtn.onclick = () => app.openWatch(id, type, 1, 1);
       return;
     }
     if (type === "tv") {
-      const rawTmdbSeasons = (data.seasons || []).filter(
-        (s) =>
-          s &&
-          (s.season_number > 0 || (s.season && s.season > 0)) &&
-          (!this.isSeasonAired || this.isSeasonAired(s)),
-      );
-      const validSeasons =
-        rawTmdbSeasons.length > 0
-          ? rawTmdbSeasons
-          : (this.currentShowSeasonList || []).filter(
-              (s) => s && (s.season_number > 0 || (s.season && s.season > 0)),
-            );
+      const saveAnchor = () => {
+        const anchorY = this.getSeasonAnchorY();
+        if (anchorY > 0) {
+          this.siSeasonScrollY = anchorY;
+          if (!this.showSeasonScrollY) this.showSeasonScrollY = {};
+          this.showSeasonScrollY[id] = anchorY;
+        }
+      };
       if (
         showInHist &&
         showInHist.last_season !== undefined &&
@@ -4556,29 +3827,16 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           const dispInfo = this.resolveHistoryDisplayEp(showInHist, data);
           resumeLabel = "Resume " + dispInfo.label;
         }
-        playBtn.innerHTML =
-          PAUSE_BTN_SVG(17, 17) + "<span>" + resumeLabel + "</span>";
-        const tvPct =
-          typeof this.getWatchProgressPercent === "function"
-            ? this.getWatchProgressPercent(
-                id,
-                "tv",
-                showInHist.last_season,
-                showInHist.last_episode,
-                data,
-              )
-            : 0;
-        applyResumeBar(tvPct);
+        const tvPct = this.getWatchProgressPercent(
+          id,
+          "tv",
+          showInHist.last_season,
+          showInHist.last_episode,
+          data,
+        );
+        setBtnState(true, resumeLabel, tvPct);
         playBtn.onclick = () => {
-          const anchorY =
-            typeof this.getSeasonAnchorY === "function"
-              ? this.getSeasonAnchorY()
-              : 0;
-          if (anchorY > 0) {
-            this.siSeasonScrollY = anchorY;
-            if (!this.showSeasonScrollY) this.showSeasonScrollY = {};
-            this.showSeasonScrollY[id] = anchorY;
-          }
+          saveAnchor();
           app.openWatch(
             id,
             type,
@@ -4590,22 +3848,26 @@ Page(page: $page, perPage: $perPage) { ${pi}media(type: ANIME, isAdult: false, i
           );
         };
       } else {
-        playBtn.innerHTML = PLAY_BTN_SVG(17, 17) + "<span>Play</span>";
-        applyResumeBar(0);
+        setBtnState(false, "Play", 0);
         playBtn.onclick = () => {
+          const rawTmdbSeasons = (data.seasons || []).filter(
+            (s) =>
+              s &&
+              (s.season_number > 0 || (s.season && s.season > 0)) &&
+              this.isSeasonAired(s),
+          );
+          const validSeasons =
+            rawTmdbSeasons.length > 0
+              ? rawTmdbSeasons
+              : (this.currentShowSeasonList || []).filter(
+                  (s) =>
+                    s && (s.season_number > 0 || (s.season && s.season > 0)),
+                );
           const firstSeason =
             validSeasons[0]?.season_number ||
             data.seasons?.find((s) => s.season_number > 0)?.season_number ||
             1;
-          const anchorY =
-            typeof this.getSeasonAnchorY === "function"
-              ? this.getSeasonAnchorY()
-              : 0;
-          if (anchorY > 0) {
-            this.siSeasonScrollY = anchorY;
-            if (!this.showSeasonScrollY) this.showSeasonScrollY = {};
-            this.showSeasonScrollY[id] = anchorY;
-          }
+          saveAnchor();
           app.openWatch(id, type, firstSeason, 1);
         };
       }

@@ -8,28 +8,6 @@
     opacity 0.35s ease-in-out;
   overflow: hidden;
 }
-.back-btn {
-  position: fixed;
-  top: 40px;
-  left: 20px;
-  z-index: 999;
-  background: #000000b3;
-  color: #ffffff;
-  border: 1px solid var(--glass-border);
-  padding: 8px 16px;
-  border-radius: 20px;
-  cursor: pointer;
-  backdrop-filter: blur(5px);
-  box-shadow: 0 4px 12px #00000080;
-}
-@media (max-width: 900px) and (orientation: landscape) {
-  .back-btn {
-    top: 66px;
-    left: 15px;
-    padding: 6px 14px;
-    font-size: 0.85rem;
-  }
-}
 .showinfo-content {
   display: flex;
   gap: 25px;
@@ -57,12 +35,10 @@
   flex: 1;
   padding-top: 20px;
 }
-.showinfo-meta-bar,
 .showinfo-extra-meta,
 .si-play-wrap,
 .si-trailer-wrap,
-.showinfo-synopsis,
-.info-box {
+.showinfo-synopsis {
   transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
 }
 #si-initial-loader {
@@ -97,46 +73,60 @@
     1px 1px 1px #00000097,
     -1px -1px 2px #00000097;
 }
-.showinfo-meta-bar {
-  display: flex;
-  gap: 5px;
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  font-weight: 590;
-  margin-top: 15px;
-  margin-bottom: 10px;
-  align-items: center;
-  flex-wrap: nowrap;
-  white-space: nowrap;
-  max-width: 100%;
-  overflow: hidden;
+#si-meta {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto 1fr;
+  grid-template-areas: ". rating" "year extra";
+  gap: 4px 6px;
+  padding: 10px;
+  pointer-events: auto;
 }
-.showinfo-meta-bar > * {
-  white-space: nowrap;
-  flex-shrink: 0;
+#si-meta:empty {
+  display: none;
+}
+#si-meta .si-meta-rating {
+  grid-area: rating;
+  align-self: start;
+  justify-self: end;
+}
+#si-meta .si-meta-extra {
+  grid-area: extra;
+  align-self: end;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+}
+#si-meta .si-meta-year {
+  grid-area: year;
+  align-self: end;
+  justify-self: start;
 }
 .content-rating-badge {
-  background: #22222253 !important;
-  backdrop-filter: blur(6px) !important;
-  -webkit-backdrop-filter: blur(6px) !important;
-  white-space: nowrap !important;
-  flex-shrink: 0 !important;
-}
-.showinfo-meta-bar.meta-condensed .content-rating-badge {
-  padding: 1px 4px !important;
-  font-size: 0.7rem !important;
-}
-.showinfo-meta-bar.meta-condensed svg {
-  width: 11px;
-  height: 11px;
+  background: #14141499;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid #ffffff66;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #e2e8f0;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .si-trailer-wrap {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin-top: 10px;
-  margin-bottom: 14px;
+  margin: 10px 0 14px;
 }
 .si-play-wrap {
   display: flex;
@@ -162,9 +152,7 @@
 #si-play-btn.has-resume-progress::before {
   content: "";
   position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
+  inset: 0 auto 0 0;
   width: var(--resume-pct, 0%);
   background: #ffffff29;
   pointer-events: none;
@@ -232,16 +220,8 @@
 #si-bookmark-btn:hover svg {
   color: #378ef0;
 }
-#si-bookmark-btn.saved,
-.btn-icon.saved,
-#si-bookmark-btn.saved-both,
-.btn-icon.saved-both {
-  padding: 0;
+#si-bookmark-btn:is(.saved, .saved-both) {
   color: #378ef0 !important;
-}
-#si-bookmark-btn.in-custom,
-.btn-icon.in-custom {
-  padding: 0;
 }
 #si-watched-btn {
   font-size: 1.1rem;
@@ -393,6 +373,9 @@
     height: 210px;
     margin: 0 auto;
   }
+  #si-meta {
+    padding: 8px;
+  }
   .showinfo-title {
     font-size: 1.8rem;
     text-align: center;
@@ -400,7 +383,6 @@
     align-items: center;
     min-height: 65px;
   }
-  .showinfo-meta-bar,
   .si-play-wrap,
   .si-trailer-wrap {
     justify-content: center;
@@ -431,6 +413,9 @@
     width: 130px;
     height: 195px;
     margin: 0;
+  }
+  #si-meta {
+    padding: 7px;
   }
   .showinfo-title {
     text-align: left;
@@ -467,12 +452,7 @@
   justify-content: space-between;
   margin-bottom: 15px;
 }
-.si-seasons-header-left {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.si-seasons-header-left h2 {
+.si-seasons-header h2 {
   font-size: 1.3rem;
   font-weight: 700;
   margin: 0;
@@ -543,9 +523,6 @@
   border-radius: 8px;
   overflow: hidden;
   cursor: pointer;
-  background-position: center;
-  background-size: cover;
-  background-repeat: no-repeat;
   background-color: #000000;
   border: solid 1.5px #ffffff1a;
   width: 100%;
@@ -572,7 +549,6 @@
     gap: 10px;
   }
   .si-season-card {
-    padding: 6px 8px;
     border-radius: 10px;
   }
 }
@@ -591,7 +567,6 @@
     gap: 10px;
   }
   .si-season-card {
-    padding: 6px 8px;
     border-radius: 10px;
   }
 }
@@ -636,7 +611,6 @@
   object-fit: cover;
   z-index: 0;
   display: block;
-  opacity: 0;
   transition: opacity 0.3s ease-in-out;
 }
 .si-season-card-content {
@@ -691,9 +665,7 @@
 .si-seasons-grid.list-view .si-season-card {
   height: auto !important;
   min-height: 52px !important;
-  max-height: none !important;
   aspect-ratio: auto !important;
-  background-image: none !important;
   background-color: #000000 !important;
   border: 1px solid var(--glass-border) !important;
   border-radius: 8px !important;
@@ -731,13 +703,9 @@
   border-color: #f5c518 !important;
   box-shadow: 0 0 10px #f5c51866 !important;
 }
-.si-seasons-grid.list-view .si-season-card-content {
-  gap: 2px !important;
-}
 .si-seasons-grid.list-view .si-season-title {
   font-size: 0.9rem !important;
   font-weight: 600 !important;
-  text-shadow: none !important;
   line-height: 1.2 !important;
   -webkit-line-clamp: 2 !important;
   line-clamp: 2 !important;
@@ -755,7 +723,6 @@
 .si-seasons-grid.list-view .si-season-year {
   font-size: 0.74rem !important;
   color: #ffffffb3 !important;
-  text-shadow: none !important;
   font-weight: 500 !important;
   line-height: 1.2 !important;
   margin-top: 1px !important;
@@ -807,13 +774,11 @@
   transform: rotate(180deg);
 }
 @media (hover: hover) and (pointer: fine) {
-  .si-cast-toggle-title:hover,
-  .section-nav-title:hover {
+  :is(.si-cast-toggle-title, .section-nav-title):hover {
     color: #ffffff;
   }
 }
-.si-cast-toggle-title.is-touch-hover,
-.section-nav-title.is-touch-hover {
+:is(.si-cast-toggle-title, .section-nav-title).is-touch-hover {
   color: #ffffff;
 }
 .si-cast-row {
@@ -822,8 +787,7 @@
   overflow-x: auto;
   width: 100%;
   overscroll-behavior-x: contain;
-  padding-top: 8px;
-  padding-bottom: 8px;
+  padding-block: 8px;
   transition: min-height 0.35s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .si-cast-card {
@@ -858,30 +822,26 @@
   flex-direction: column;
   justify-content: center;
 }
-.si-cast-name {
-  font-size: 0.74rem;
-  font-weight: 700;
-  color: #ffffff;
+.si-cast-name,
+.si-cast-role {
   line-height: 1.15;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
   overflow: hidden;
   text-overflow: ellipsis;
   word-break: break-word;
   overflow-wrap: break-word;
 }
+.si-cast-name {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #ffffff;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
 .si-cast-role {
   font-weight: 500;
   color: var(--text-muted);
-  line-height: 1.15;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  word-break: break-word;
-  overflow-wrap: break-word;
 }
 .si-cast-row.mode-min .si-cast-card {
   height: 88px;
@@ -1155,12 +1115,12 @@
   transition: 0.2s;
 }
 @media (hover: hover) and (pointer: fine) {
-  .ep-page-btn:hover:not(:disabled) {
+  .ep-page-btn:hover:not(:disabled):not(.active) {
     color: #ffffff;
     border-color: #ffffff;
   }
 }
-.ep-page-btn.is-touch-hover:not(:disabled) {
+.ep-page-btn.is-touch-hover:not(:disabled):not(.active) {
   color: #ffffff;
   border-color: #ffffff;
 }
@@ -1170,10 +1130,6 @@
   border-color: #ffffff;
   box-shadow: 0 0 10px #ffffff80;
   cursor: default;
-}
-.ep-page-btn.active:hover {
-  background: #ffffff;
-  color: #000000;
 }
 .ep-page-btn:disabled {
   opacity: 0.3;
@@ -1252,10 +1208,7 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
 }
 .si-scroll-overlay {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
+  inset: 0;
   background: #000000;
   z-index: 8000;
   display: flex;
@@ -1297,15 +1250,10 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   opacity: 1;
   pointer-events: auto;
 }
-#filter-type-input {
-  cursor: pointer;
-}
 @media (max-width: 900px) {
   #upBtn {
     bottom: 110px;
     right: 15px;
-    width: 35px;
-    height: 35px;
     font-size: 1.5rem;
   }
 }
@@ -1358,19 +1306,10 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   flex-direction: column;
   height: 100vh;
   overflow: hidden;
-  padding-top: 55px;
-  padding-bottom: 0px;
   background: #000;
-}
-@media (max-height: 550px) and (orientation: landscape) {
-  #view-watch.active {
-    padding-top: 50px;
-  }
 }
 .watch-header {
   position: relative;
-  top: 0;
-  left: 0;
   width: 100%;
   max-width: min(
     calc(100vw - 115px),
@@ -1408,30 +1347,6 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
 .watch-title.is-extra-long {
   font-size: clamp(0.7rem, 1.05vw, 0.97rem);
   line-height: 1.15;
-}
-@media (orientation: portrait) {
-  #view-watch.active {
-    padding-top: 62px !important;
-    transition: padding-top 0.45s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-  body:not(.nav-pos-top) #view-watch.active {
-    padding-top: 18px !important;
-  }
-  .watch-header {
-    width: 100% !important;
-    max-width: 100% !important;
-    margin-bottom: 4px;
-    padding: 0 15px;
-  }
-  .watch-title {
-    font-size: 0.95rem;
-  }
-  .watch-title.is-long {
-    font-size: 0.82rem;
-  }
-  .watch-title.is-extra-long {
-    font-size: 0.72rem;
-  }
 }
 #global-player-container {
   position: relative;
@@ -1495,7 +1410,6 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
 }
 .w-btn-icon {
   width: 40px;
-  padding: 0;
   font-size: 1.25rem;
 }
 .w-btn-icon svg {
@@ -1601,8 +1515,7 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
     height: 45px;
   }
 }
-.iframe-container iframe,
-#main-iframe {
+.iframe-container iframe {
   position: absolute;
   top: 0;
   left: 0;
@@ -1614,7 +1527,32 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   background: #000000 !important;
   color-scheme: dark !important;
 }
+.iframe-container.is-loading iframe {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 @media (orientation: portrait) {
+  #view-watch.active {
+    padding-top: 62px !important;
+    transition: padding-top 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  body:not(.nav-pos-top) #view-watch.active {
+    padding-top: 18px !important;
+  }
+  .watch-header {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  .watch-title {
+    font-size: 0.95rem;
+  }
+  .watch-title.is-long {
+    font-size: 0.82rem;
+  }
+  .watch-title.is-extra-long {
+    font-size: 0.72rem;
+  }
   #global-player-container:not(:fullscreen) {
     display: flex;
     flex-direction: column;
@@ -1680,11 +1618,6 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
       calc(212.8vh - 148.96px),
       155.34vh
     ) !important;
-    max-width: min(
-      calc(100vw - 40px),
-      calc(212.8vh - 148.96px),
-      155.34vh
-    ) !important;
     margin: 0 auto 6px auto !important;
     padding: 0 15px !important;
   }
@@ -1729,7 +1662,7 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
     z-index: 100000 !important;
     display: block !important;
   }
-  @media (orientation: landscape) and (max-height: 500px) and (hover: none) and (pointer: coarse) {
+  @media (max-height: 500px) and (hover: none) and (pointer: coarse) {
     body.nav-pos-top #view-watch.active {
       padding-top: 42px !important;
       padding-bottom: 0 !important;
@@ -1788,19 +1721,14 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
     z-index: 100005;
     pointer-events: auto;
   }
-  .player-tooltip {
-    z-index: 100005 !important;
-  }
 }
 @media (max-width: 900px) {
   .w-btn {
     height: 37px;
-    padding: 0;
     font-size: 0.95rem;
   }
   .w-btn-icon {
     width: 37px;
-    height: 37px;
     flex-shrink: 0;
     font-size: 1.15rem;
   }
@@ -1817,10 +1745,7 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
 }
 #global-player-container:fullscreen .iframe-container {
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
+  inset: 0;
   z-index: 10;
   display: flex;
   align-items: center;
@@ -1836,18 +1761,11 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
 #global-player-container:fullscreen .w-collapse-btn {
   display: inline-flex;
   padding: 0;
-  width: 34px;
-  height: 46px;
-  font-size: 0.9rem;
   background: transparent !important;
   border: none;
   align-items: center;
   justify-content: center;
   border-radius: 6px;
-}
-#global-player-container:fullscreen .w-collapse-btn svg {
-  width: 14px !important;
-  height: 14px !important;
 }
 #global-player-container:fullscreen .watch-controls-bar {
   position: absolute;
@@ -1857,8 +1775,6 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   background: transparent;
   border-radius: 10px;
   border: solid 1.5px #ffffff1a;
-  padding: 7px 14px;
-  gap: 6px;
   width: max-content;
   max-width: 95vw;
   z-index: 100;
@@ -1896,19 +1812,6 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   gap: 4px;
   align-items: center;
   justify-content: center;
-}
-#global-player-container:fullscreen .w-menu-panel {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  background: #22222253;
-  backdrop-filter: blur(10px);
-  border-radius: 10px;
-  border: solid 1.5px #ffffff1a;
-  transform: translateX(-50%);
-  margin-top: 10px;
-  width: 280px;
-  z-index: 100005;
 }
 #global-player-container:fullscreen
   .watch-controls-bar:not([class*="collapsed-"]) {
@@ -2108,9 +2011,6 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   display: none;
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100vh;
-  height: 100dvh;
   justify-content: center;
   align-items: center;
 }
@@ -2128,7 +2028,6 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
 .trailer-modal-content {
   position: relative;
   width: min(90vw, 120vh, 700px);
-  max-width: 700px;
   max-height: 85vh;
   background: #000;
   border: 1px solid var(--glass-border);
@@ -2157,6 +2056,28 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   padding: 0;
   z-index: 2;
   pointer-events: none;
+}
+#w-player-loader {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  padding: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  align-content: center;
+  background: transparent;
+  pointer-events: none;
+}
+.w-player-loader-msg {
+  width: 100%;
+  text-align: center;
+  color: #aaaaaa;
+  font-size: 0.85rem;
+  margin-top: 8px;
+  padding: 0 12px;
 }
 .trailer-close-btn {
   position: absolute;
@@ -2192,7 +2113,7 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   overscroll-behavior: none !important;
   touch-action: none !important;
 }
-#custom-prompt.custom-prompt-overlay {
+#custom-prompt {
   z-index: 100020;
 }
 .custom-prompt-overlay.active > * {
@@ -2252,7 +2173,7 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   display: none;
   justify-content: flex-start;
   gap: 8px;
-  margin: 0 auto 15px auto;
+  margin: 0 auto 15px;
   max-width: 400px;
   width: 85%;
 }
@@ -2424,13 +2345,6 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   padding: 8px 0 !important;
   width: 56px !important;
   min-height: auto !important;
-  border-radius: 12px !important;
-  border: 1.5px solid #ffffff4d !important;
-  background: #0000007e !important;
-  backdrop-filter: blur(30px) !important;
-  -webkit-backdrop-filter: blur(30px) !important;
-  box-shadow: 0 8px 32px #00000080 !important;
-  z-index: 9999;
 }
 .glass-nav.pos-mid-left:not(.is-minimized) {
   left: 12px !important;
@@ -2444,12 +2358,16 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   transform-origin: right center;
   --nav-slide-x: 18px;
 }
-.glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized) .nav-btn,
+.glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+  .nav-btn:not(.nav-watch-exp-btn),
+.glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized) .nav-switch-btn,
 .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
   #global-back-btn {
   width: 44px !important;
+  min-width: 44px !important;
   max-width: 44px !important;
   height: 34px !important;
+  min-height: 34px !important;
   max-height: 34px !important;
   padding: 0 !important;
   margin: 0 !important;
@@ -2457,15 +2375,12 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   align-items: center !important;
   justify-content: center !important;
   border-radius: 8px !important;
-  border: 1px solid transparent !important;
+  border: 1px solid #00000000 !important;
   box-shadow: none !important;
-}
-.glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized) .nav-btn {
-  min-width: 44px !important;
-  min-height: 34px !important;
   transition:
     background 0.2s ease,
     border-color 0.2s ease,
+    color 0.2s ease,
     transform 0.2s ease;
 }
 .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
@@ -2474,6 +2389,11 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   transform: scale(1) !important;
   overflow: hidden !important;
   pointer-events: auto !important;
+}
+.glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+  #global-back-btn,
+.glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+  :is(.nav-switch-explore, .nav-switch-history) {
   transition:
     max-height 0.28s cubic-bezier(0.16, 1, 0.3, 1),
     height 0.28s cubic-bezier(0.16, 1, 0.3, 1),
@@ -2485,50 +2405,70 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
     color 0.2s ease;
 }
 .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
-  #global-back-btn.nav-back-hidden {
+  #global-back-btn.nav-back-hidden,
+.glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+  :is(.nav-switch-explore, .nav-switch-history) {
   height: 0 !important;
   max-height: 0 !important;
   min-height: 0 !important;
-  width: 44px !important;
-  max-width: 44px !important;
   padding: 0 !important;
-  margin-top: 0 !important;
-  margin-left: 0 !important;
-  margin-right: 0 !important;
-  margin-bottom: -12px !important;
+  margin: 0 0 -12px !important;
   opacity: 0 !important;
   transform: scale(0.5) !important;
   pointer-events: none !important;
+  overflow: hidden !important;
   border-width: 0 !important;
-  border-color: transparent !important;
 }
 .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
-  #global-back-btn:is(:focus, :focus-visible) {
-  outline: none !important;
-  background: transparent !important;
-  color: var(--text-muted) !important;
+  :is(.nav-switch-explore, .nav-switch-history) {
+  display: none !important;
+}
+body:has(
+    #view-explore.active
+      #explore-catalog:not([style*="display:none"]):not(
+        [style*="display: none"]
+      )
+  )
+  .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+  .nav-switch-explore,
+body:has(:is(#view-history.active, #view-browsing.active))
+  .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+  .nav-switch-history {
+  display: inline-flex !important;
+  height: 34px !important;
+  max-height: 34px !important;
+  margin-bottom: 0 !important;
+  opacity: 1 !important;
+  transform: scale(1) !important;
+  pointer-events: auto !important;
+  border-width: 1px !important;
+}
+.glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+  :is(.nav-btn, .nav-switch-btn).active {
+  color: #ffffff !important;
+  background: #ffffff1a !important;
+  border: 1px solid #ffffffd9 !important;
+  box-shadow:
+    inset 0 0 0 1px #ffffff73,
+    0 0 4px #ffffff4d !important;
 }
 @media (hover: hover) and (pointer: fine) {
   .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
-    #global-back-btn:hover {
-    color: #fff !important;
-    background: #ffffff26 !important;
+    :is(.nav-btn, .nav-switch-btn, #global-back-btn):not(.active):hover {
+    color: #ffffff !important;
+    background: #ffffff1a !important;
   }
+}
+.glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+  :is(.nav-btn, .nav-switch-btn, #global-back-btn):not(.active).is-touch-hover {
+  color: #ffffff !important;
+  background: #ffffff1a !important;
 }
 .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
   #global-back-btn
   svg {
   width: 22px !important;
   height: 22px !important;
-}
-.glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
-  .nav-btn.active {
-  color: #ffffff !important;
-  background: #ffffff26 !important;
-  border: 1px solid #ffffff !important;
-  box-shadow:
-    inset 0 0 0 1px #ffffffe6,
-    0 0 6px #ffffff80 !important;
 }
 .nav-col-btn {
   display: none;
@@ -2537,8 +2477,8 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   padding: 0;
   margin: 0;
   border-radius: 8px;
-  border: 1.5px solid transparent;
-  background: transparent;
+  border: 1.5px solid #00000000;
+  background: #00000000;
   color: var(--text-muted);
   cursor: pointer;
   align-items: center;
@@ -2551,10 +2491,13 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
 }
 @media (hover: hover) and (pointer: fine) {
   .nav-col-btn:hover {
-    background: #ffffff26;
-    color: #fff;
-    transform: scale(1.08);
+    background: #ffffff1a;
+    color: #ffffff;
   }
+}
+.nav-col-btn.is-touch-hover {
+  background: #ffffff1a;
+  color: #ffffff;
 }
 .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized) .nav-col-btn {
   display: inline-flex !important;
@@ -2572,7 +2515,10 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
     width: 50px !important;
     border-radius: 11px !important;
   }
-  .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized) .nav-btn,
+  .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+    .nav-btn:not(.nav-watch-exp-btn),
+  .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+    .nav-switch-btn,
   .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
     #global-back-btn {
     width: 38px !important;
@@ -2586,18 +2532,32 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
   .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized) .nav-col-btn {
     width: 32px !important;
     height: 32px !important;
-    max-height: 32px !important;
-    max-width: 32px !important;
     border-radius: 7px !important;
   }
   .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
-    #global-back-btn.nav-back-hidden {
-    height: 0 !important;
-    max-height: 0 !important;
+    #global-back-btn.nav-back-hidden,
+  .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+    :is(.nav-switch-explore, .nav-switch-history) {
+    max-width: 38px !important;
     margin-bottom: -8px !important;
   }
+  body:has(
+      #view-explore.active
+        #explore-catalog:not([style*="display:none"]):not(
+          [style*="display: none"]
+        )
+    )
+    .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+    .nav-switch-explore,
+  body:has(:is(#view-history.active, #view-browsing.active))
+    .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
+    .nav-switch-history {
+    height: 30px !important;
+    max-height: 30px !important;
+    margin-bottom: 0 !important;
+  }
   .glass-nav:is(.pos-mid-left, .pos-mid-right):not(.is-minimized)
-    :is(.nav-btn, #global-back-btn, .nav-col-btn)
+    :is(.nav-btn, .nav-switch-btn, #global-back-btn, .nav-col-btn)
     svg {
     width: 20px !important;
     height: 20px !important;
@@ -2700,9 +2660,6 @@ body.anti-spoiler-active #si-episodes-section .ep-meta {
 .nav-drop-overlay {
   position: fixed;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  height: 100dvh;
   z-index: 99998;
   pointer-events: none;
   display: none;

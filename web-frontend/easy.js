@@ -48,16 +48,14 @@ const STAR_SVG = (w = 12, h = w, color = "currentColor") =>
       color +
       '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"',
   );
-STAR_SVG.toString = () => STAR_SVG(12, 12);
-const CHECK_SVG = (w = 13, h = w) =>
+const CHECK_SVG = (w = 13, h = w, sw = 2.8) =>
   svgStroke(
     '<polyline points="20 6 9 17 4 12"/>',
     w,
     h,
-    2.8,
+    sw,
     'style="flex-shrink:0;"',
   );
-CHECK_SVG.toString = () => CHECK_SVG(13, 13);
 const PLUS_SVG = (w = 13, h = w, sw = 4) =>
   svgStroke(
     '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
@@ -66,7 +64,6 @@ const PLUS_SVG = (w = 13, h = w, sw = 4) =>
     sw,
     'style="flex-shrink:0;"',
   );
-PLUS_SVG.toString = () => PLUS_SVG(13, 13);
 const TRASH_SVG = svgStroke(
   '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="9" x2="9" y1="10" y2="18" stroke-width="1.5"/><line x1="12" x2="12" y1="10" y2="18" stroke-width="1.5"/><line x1="15" x2="15" y1="10" y2="18" stroke-width="1.5"/>',
   18,
@@ -101,7 +98,6 @@ const EYE_SVG = (w = 13, h = w, crossed = false) => {
     'style="flex-shrink:0;"',
   );
 };
-EYE_SVG.toString = () => EYE_SVG(13, 13);
 const TRI_ARROW_SVG = (d, w = 17, h = w) =>
   svgFill('<path d="' + d + '"/>', w, h);
 const YT_SVG = (w = 20, h = w) =>
@@ -111,7 +107,6 @@ const YT_SVG = (w = 20, h = w) =>
     h,
     ' fill="none" style="flex-shrink:0;"',
   );
-YT_SVG.toString = () => YT_SVG(20, 20);
 const DOTS_HTML =
   '<div class="dots-loader"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>';
 const PLAY_BTN_SVG = (w = 18, h = w) =>
@@ -123,24 +118,6 @@ const PLAY_BTN_SVG = (w = 18, h = w) =>
 const PAUSE_BTN_SVG = (w = 18, h = w) =>
   svgBoxBtn(
     '<line x1="9.5" y1="7.5" x2="9.5" y2="16.5" stroke-width="3"/><line x1="14.5" y1="7.5" x2="14.5" y2="16.5" stroke-width="3"/>',
-    w,
-    h,
-  );
-const PLUS_BTN_SVG = (w = 18, h = w) =>
-  svgBoxBtn(
-    '<line x1="12" y1="8" x2="12" y2="16" stroke-width="2.4"/><line x1="8" y1="12" x2="16" y2="12" stroke-width="2.4"/>',
-    w,
-    h,
-  );
-const CHECK_BTN_SVG = (w = 18, h = w) =>
-  svgBoxBtn(
-    '<polyline points="16.5 9 10.5 15 7.5 12" stroke-width="2.4"/>',
-    w,
-    h,
-  );
-const STAR_BTN_SVG = (w = 18, h = w) =>
-  svgBoxBtn(
-    '<polygon points="12 7.5 13.39 10.31 16.5 10.76 14.25 12.95 14.78 16.05 12 14.59 9.22 16.05 9.75 12.95 7.5 10.76 10.61 10.31" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>',
     w,
     h,
   );
@@ -156,13 +133,23 @@ const EXPLORE_SEARCH_SVG = (w = 18, h = w) =>
     w,
     h,
   );
-const GALLERY_BTN_SVG = (w = 18, h = w) =>
-  svgBoxBtn('<rect width="8" height="8" x="8" y="8" rx="1"/>', w, h);
-const INFO_BTN_SVG = (w = 18, h = w) =>
-  svgBoxBtn(
-    '<circle cx="12" cy="7.8" r="1.35" fill="currentColor" stroke="none" /><path d="M12 11.2v5" />',
+const HERO_PLAY_SVG = (w = 20, h = w) =>
+  svgFill('<polygon points="6 4 20 12 6 20"/>', w, h, 'style="flex-shrink:0;"');
+const HERO_PAUSE_SVG = (w = 20, h = w) =>
+  svgStroke(
+    '<line x1="8" y1="4.5" x2="8" y2="19.5"/><line x1="16" y1="4.5" x2="16" y2="19.5"/>',
     w,
     h,
+    3.6,
+    'style="flex-shrink:0;"',
+  );
+const HERO_INFO_SVG = (w = 20, h = w) =>
+  svgStroke(
+    '<circle cx="12" cy="5.8" r="2" fill="currentColor" stroke="none"/><path d="M12 12.5v7"/>',
+    w,
+    h,
+    3.2,
+    'style="flex-shrink:0;"',
   );
 const EXPAND_LEFT_SVG = (w = 18, h = w) =>
   svgStroke('<path d="m15 18-6-6 6-6"/>', w, h, 2, 'style="flex-shrink:0;"');
@@ -172,12 +159,7 @@ const EXPAND_DOWN_SVG = (w = 18, h = w) =>
   svgStroke('<path d="m6 9 6 6 6-6"/>', w, h, 2, 'style="flex-shrink:0;"');
 const EXPAND_UP_SVG = (w = 18, h = w) =>
   svgStroke('<path d="m18 15-6-6-6 6"/>', w, h, 2, 'style="flex-shrink:0;"');
-const POPOVER_CHECK_SVG = svgStroke(
-  '<polyline points="20 6 9 17 4 12"/>',
-  15,
-  15,
-  2.5,
-);
+const POPOVER_CHECK_SVG = CHECK_SVG(15, 15, 2.5);
 const FILTER_BTN_SVG = (w = 18, h = w) =>
   svgBoxBtn(
     '<path d="M6 8h12"/><path d="M8 12h8"/><path d="M10 16h4"/>',
@@ -244,20 +226,6 @@ const W_FS_SVG = (w = 21, h = w) =>
     w,
     h,
   );
-const ARROW_LEFT_SVG = svgBoxBtn(
-  '<path d="M16 12H8m4-4-4 4 4 4"/>',
-  14,
-  14,
-  2,
-  "",
-);
-const ARROW_RIGHT_SVG = svgBoxBtn(
-  '<path d="M8 12h8m-4-4 4 4-4 4"/>',
-  14,
-  14,
-  2,
-  "",
-);
 const SCROLL_ARROW_LEFT_SVG = svgStroke(
   '<path d="m16 2-9 10 9 10"/>',
   11,
@@ -294,18 +262,6 @@ const SWITCH_BROWSING_SVG = svgStroke(
   18,
   18,
 );
-const UPLOAD_SVG = (w = 18, h = w) =>
-  svgStroke(
-    '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
-    w,
-    h,
-  );
-const DOWNLOAD_SVG = (w = 18, h = w) =>
-  svgStroke(
-    '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
-    w,
-    h,
-  );
 const OPTIONS_ITEMS_DATA = [
   ["history", "History", CLOCK_PATH],
   [
@@ -318,13 +274,6 @@ const OPTIONS_ITEMS_DATA = [
     "storage",
     "Data & Storage",
     '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 10c0 1.66 4.03 3 9 3s9-1.34 9-3"/><path d="M3 15c0 1.66 4.03 3 9 3s9-1.34 9-3"/>',
-  ],
-  [
-    "github",
-    "GitHub Page",
-    '<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/>',
-    "0 0 16 16",
-    true,
   ],
   [
     "about",
@@ -365,6 +314,7 @@ const STATIC_ICONS = {
     24,
     2.2,
   ),
+  "watch-nav-exp": svgBoxBtn("", 20, 20, 2.2),
   "sort-desc": SORT_DESC_SVG(10),
   "sort-asc": SORT_ASC_SVG(10),
   "clear-sm": svgStroke(
@@ -381,8 +331,8 @@ const STATIC_ICONS = {
   "star-hub": STAR_SVG(28, 28),
   trailer: YT_SVG(20, 20),
   watched: EYE_SVG(20, 20, true),
-  "arrow-left": ARROW_LEFT_SVG,
-  "arrow-right": ARROW_RIGHT_SVG,
+  "arrow-left": svgBoxBtn('<path d="M16 12H8m4-4-4 4 4 4"/>', 14, 14, 2, ""),
+  "arrow-right": svgBoxBtn('<path d="M8 12h8m-4-4 4 4-4 4"/>', 14, 14, 2, ""),
   "back-seasons": W_BACK_SVG(21),
   "scroll-top": svgFill(
     '<path d="M13.5 21a1.5 1.5 0 0 1-3 0V7.83l-4.88 4.88a1.5 1.5 0 1 1-2.12-2.12l7.5-7.5a1.5 1.5 0 0 1 2.12 0l7.5 7.5a1.5 1.5 0 1 1-2.12 2.12L13.5 7.83z"/>',
@@ -393,9 +343,16 @@ const STATIC_ICONS = {
   "switch-movie": MOVIE_CARD_SVG(18),
   "switch-company": svgStroke(COMPANY_PATH, 18, 20),
   "switch-person": PICTURE_SVG,
+  "switch-titles": SWITCH_TITLES_SVG,
   "switch-browsing": SWITCH_BROWSING_SVG,
-  upload: UPLOAD_SVG(16, 16),
-  download: DOWNLOAD_SVG(16, 16),
+  upload: svgStroke(
+    '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+    16,
+  ),
+  download: svgStroke(
+    '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+    16,
+  ),
   "plus-si": PLUS_SVG(15),
   "person-bio-placeholder": svgStroke(
     '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
@@ -419,8 +376,6 @@ if (typeof window !== "undefined") {
     });
   };
   Object.assign(window, {
-    svgStroke,
-    svgFill,
     STAR_SVG,
     CHECK_SVG,
     PLUS_SVG,
@@ -431,17 +386,14 @@ if (typeof window !== "undefined") {
     COMPANY_SVG,
     EYE_SVG,
     TRI_ARROW_SVG,
-    YT_SVG,
     DOTS_HTML,
     PLAY_BTN_SVG,
     PAUSE_BTN_SVG,
-    PLUS_BTN_SVG,
-    CHECK_BTN_SVG,
-    STAR_BTN_SVG,
     ANIME_BTN_SVG,
     EXPLORE_SEARCH_SVG,
-    GALLERY_BTN_SVG,
-    INFO_BTN_SVG,
+    HERO_PLAY_SVG,
+    HERO_PAUSE_SVG,
+    HERO_INFO_SVG,
     EXPAND_LEFT_SVG,
     EXPAND_RIGHT_SVG,
     EXPAND_DOWN_SVG,
@@ -460,14 +412,9 @@ if (typeof window !== "undefined") {
     W_PREV_SVG,
     W_NEXT_SVG,
     W_FS_SVG,
-    ARROW_LEFT_SVG,
-    ARROW_RIGHT_SVG,
     SCROLL_ARROW_LEFT_SVG,
     SCROLL_ARROW_RIGHT_SVG,
     CAST_PLACEHOLDER_SVG,
-    SWITCH_TITLES_SVG,
-    UPLOAD_SVG,
-    DOWNLOAD_SVG,
     OPTIONS_ITEMS_DATA,
     STATIC_ICONS,
   });

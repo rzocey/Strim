@@ -37,18 +37,6 @@
     </script>
   </head>
   <body>
-    <h1
-      style="
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip: rect(0, 0, 0, 0);
-        white-space: nowrap;
-      "
-    >
-      Sarkoun - Personalized Media Indexer and Catalog
-    </h1>
     <div id="page-reload-overlay">
       <div class="dots-loader">
         <span class="dot"></span><span class="dot"></span
@@ -57,10 +45,18 @@
     </div>
     <nav class="glass-nav">
       <button
-        class="back-btn nav-back-hidden"
+        class="nav-back-hidden"
         id="global-back-btn"
         data-icon="back"
         onclick="app.goBack()"
+      ></button>
+      <button
+        type="button"
+        class="nav-btn nav-watch-exp-btn"
+        id="nav-watch-exp-btn"
+        data-icon="watch-nav-exp"
+        onclick="app.toggleWatchNavExpand()"
+        title="Expand"
       ></button>
       <button
         class="nav-btn"
@@ -206,15 +202,13 @@
           style="display: none"
         >
           <div class="section-header">
-            <div class="section-title-wrap">
-              <div
-                class="section-title section-nav-title"
-                id="home-continue-watching-title"
-                onclick="app.navigate('history')"
-              >
-                <span>Continue Watching</span
-                ><span class="section-nav-icon" data-icon="expand-right"></span>
-              </div>
+            <div
+              class="section-title section-nav-title"
+              id="home-continue-watching-title"
+              onclick="app.navigate('history')"
+            >
+              <span>Continue Watching</span
+              ><span class="section-nav-icon" data-icon="expand-right"></span>
             </div>
           </div>
           <div class="scroll-row-container">
@@ -227,14 +221,12 @@
         </div>
         <div class="content-section">
           <div class="section-header">
-            <div class="section-title-wrap">
-              <div
-                class="section-title section-nav-title"
-                onclick="app.navigate('movies')"
-              >
-                <span>Trending Movies</span
-                ><span class="section-nav-icon" data-icon="expand-right"></span>
-              </div>
+            <div
+              class="section-title section-nav-title"
+              onclick="app.navigate('movies')"
+            >
+              <span>Trending Movies</span
+              ><span class="section-nav-icon" data-icon="expand-right"></span>
             </div>
           </div>
           <div class="scroll-row-container">
@@ -247,14 +239,12 @@
         </div>
         <div class="content-section">
           <div class="section-header">
-            <div class="section-title-wrap">
-              <div
-                class="section-title section-nav-title"
-                onclick="app.navigate('shows')"
-              >
-                <span>Trending Shows</span
-                ><span class="section-nav-icon" data-icon="expand-right"></span>
-              </div>
+            <div
+              class="section-title section-nav-title"
+              onclick="app.navigate('shows')"
+            >
+              <span>Trending Shows</span
+              ><span class="section-nav-icon" data-icon="expand-right"></span>
             </div>
           </div>
           <div class="scroll-row-container">
@@ -267,9 +257,7 @@
         </div>
         <div class="content-section">
           <div class="section-header">
-            <div class="section-title-wrap">
-              <div class="section-title">Box Office Movies</div>
-            </div>
+            <div class="section-title">Box Office Movies</div>
           </div>
           <div class="scroll-row-container">
             <div
@@ -281,9 +269,7 @@
         </div>
         <div class="content-section">
           <div class="section-header">
-            <div class="section-title-wrap">
-              <div class="section-title">Top Rated Shows</div>
-            </div>
+            <div class="section-title">Top Rated Shows</div>
           </div>
           <div class="scroll-row-container">
             <div
@@ -307,19 +293,13 @@
             class="explore-catalog"
             style="display: none"
           >
-            <div
-              style="
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                margin-bottom: 10px;
-                gap: 12px;
-              "
+            <h2
+              id="explore-title"
+              class="view-title"
+              style="margin-bottom: 10px"
             >
-              <div class="explore-header-titles">
-                <h2 id="explore-title" class="view-title">Movies</h2>
-              </div>
-            </div>
+              Movies
+            </h2>
             <div class="filter-bar" id="explore-filter-bar"></div>
             <div class="grid-container" id="explore-grid"></div>
           </div>
@@ -367,24 +347,29 @@
               id="search-year-sort-wrap"
               style="display: none"
             >
-              <div class="year-sort-btn" id="search-year-sort-btn">
-                <button
-                  type="button"
-                  class="year-sort-half year-sort-desc"
-                  id="search-year-sort-desc-btn"
-                  data-icon="sort-desc"
-                  onclick="app.setSearchYearSort('desc')"
-                  title="Newest Year First"
-                ></button>
-                <button
-                  type="button"
-                  class="year-sort-half year-sort-asc"
-                  id="search-year-sort-asc-btn"
-                  data-icon="sort-asc"
-                  onclick="app.setSearchYearSort('asc')"
-                  title="Oldest Year First"
-                ></button>
-              </div>
+              <button
+                type="button"
+                class="year-sort-btn"
+                id="search-year-sort-btn"
+                onclick="app.cycleSearchYearSort()"
+                title="Order by Release Year"
+              >
+                <span class="year-sort-label" id="search-year-sort-label"
+                  >Order</span
+                >
+                <span class="year-sort-arrows"
+                  ><span
+                    class="year-sort-half year-sort-desc"
+                    id="search-year-sort-desc-btn"
+                    data-icon="sort-desc"
+                  ></span
+                  ><span
+                    class="year-sort-half year-sort-asc"
+                    id="search-year-sort-asc-btn"
+                    data-icon="sort-asc"
+                  ></span
+                ></span>
+              </button>
             </div>
           </div>
           <div id="search-filter-bar" class="search-filter-bar">
@@ -474,8 +459,6 @@
                   border: none;
                   color: #f87171;
                   cursor: pointer;
-                  padding: 0;
-                  margin: 0;
                   display: inline-flex;
                   align-items: center;
                   justify-content: center;
@@ -581,14 +564,11 @@
                 class="btn-clear-action"
                 onclick="app.confirmClearActiveList()"
                 title="Clear List"
-                style="display: none"
               ></button>
             </div>
           </div>
           <div id="mylist-hub" class="mylist-hub-grid">
             <svg
-              width="0"
-              height="0"
               aria-hidden="true"
               style="
                 position: absolute;
@@ -743,9 +723,11 @@
             </div>
             <div class="mylist-custom-grid" id="mylist-custom-grid"></div>
           </div>
-          <div id="mylist-catalog-wrap" style="display: none">
-            <div class="grid-container" id="mylist-grid"></div>
-          </div>
+          <div
+            class="grid-container"
+            id="mylist-grid"
+            style="display: none"
+          ></div>
           <input
             type="file"
             id="list-json-file-input"
@@ -777,11 +759,7 @@
         <div class="content-section view-padded">
           <div class="section-header view-header-row">
             <div class="view-header-col">
-              <div class="explore-header-titles">
-                <h2 class="view-title" id="history-view-title">
-                  Watch History
-                </h2>
-              </div>
+              <h2 class="view-title" id="history-view-title">Watch History</h2>
               <button
                 id="clear-history-btn"
                 class="btn-clear-action"
@@ -824,7 +802,6 @@
                     class="btn-clear-action"
                     onclick="app.showCustomPrompt('blocklist')"
                     title="Clear Blocklist"
-                    style="display: none"
                   ></button>
                 </div>
               </div>
@@ -898,11 +875,16 @@
             class="blocklist-cat-menu"
             style="display: none"
           >
-            <div
-              class="filter-bar"
-              id="block-filter-bar"
-              style="margin-bottom: 0"
-            ></div>
+            <div class="filter-modal-header">
+              <div class="filter-modal-title">Filters</div>
+            </div>
+            <div class="filter-modal-body">
+              <div
+                class="filter-bar"
+                id="block-filter-bar"
+                style="margin-bottom: 0"
+              ></div>
+            </div>
             <div class="blocklist-cat-actions">
               <button
                 type="button"
@@ -986,6 +968,7 @@
                 }
               "
             />
+            <div id="si-meta"></div>
           </div>
           <div class="showinfo-details">
             <div
@@ -997,7 +980,6 @@
               ><span class="dot"></span>
             </div>
             <h1 class="showinfo-title" id="si-title"></h1>
-            <div class="showinfo-meta-bar" id="si-meta"></div>
             <div class="si-play-wrap" id="si-play-wrap" style="display: none">
               <button
                 class="btn-primary"
@@ -1118,9 +1100,7 @@
           style="display: none"
         >
           <div class="si-seasons-header" id="si-seasons-header">
-            <div class="si-seasons-header-left">
-              <h2 id="si-seasons-heading">Seasons</h2>
-            </div>
+            <h2 id="si-seasons-heading">Seasons</h2>
             <button
               type="button"
               class="btn-seasons-view-toggle"
@@ -1157,12 +1137,6 @@
                 onclick="app.toggleSeasonViewMode()"
                 title="Toggle View"
               ></button>
-              <select
-                class="filter-select"
-                id="si-season-select"
-                style="display: none"
-                onchange="app.loadEpisodes(this.value)"
-              ></select>
             </div>
           </div>
           <div class="ep-grid" id="si-ep-grid"></div>
@@ -1174,14 +1148,12 @@
           style="display: none"
         >
           <div class="section-header">
-            <div class="section-title-wrap">
-              <div
-                class="section-title si-cast-toggle-title"
-                id="si-cast-title"
-                onclick="app.toggleCastViewMode()"
-              >
-                Cast
-              </div>
+            <div
+              class="section-title si-cast-toggle-title"
+              id="si-cast-title"
+              onclick="app.toggleCastViewMode()"
+            >
+              Cast
             </div>
           </div>
           <div class="scroll-row-container">
@@ -1198,13 +1170,8 @@
           style="display: none"
         >
           <div class="section-header">
-            <div class="section-title-wrap">
-              <div
-                class="section-title section-nav-title"
-                id="si-similar-title"
-              >
-                Similar Shows
-              </div>
+            <div class="section-title section-nav-title" id="si-similar-title">
+              Similar Shows
             </div>
           </div>
           <div class="scroll-row-container">
@@ -1267,36 +1234,19 @@
                 </h2>
               </div>
             </div>
-            <div
-              class="person-titles-row"
-              id="person-titles-row"
-              style="
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin: 6px 0 12px 0;
-                gap: 12px;
-                flex-wrap: wrap;
-              "
-            >
-              <div class="person-titles-left" id="person-titles-left">
-                <div
-                  class="person-role-select-wrap"
-                  id="person-role-select-wrap"
-                  style="display: none"
-                >
-                  <select
-                    class="person-role-select"
-                    id="person-role-select"
-                    onchange="app.setPersonCreditRole(this.value)"
-                  ></select>
-                </div>
-                <h3
-                  class="person-titles-heading"
-                  id="person-titles-heading"
-                  style="display: none; margin: 0"
-                ></h3>
+            <div class="person-titles-left" id="person-titles-left">
+              <div class="person-role-select-wrap" id="person-role-select-wrap">
+                <select
+                  class="person-role-select"
+                  id="person-role-select"
+                  onchange="app.setPersonCreditRole(this.value)"
+                ></select>
               </div>
+              <h3
+                class="person-titles-heading"
+                id="person-titles-heading"
+                style="display: none; margin: 0"
+              ></h3>
             </div>
             <div
               class="filter-bar"
@@ -1348,11 +1298,7 @@
               </div>
               <div class="source-info-meta">
                 <h3 id="source-name" class="source-name"></h3>
-                <div
-                  id="source-location-row"
-                  class="source-location-row"
-                  style="display: none"
-                >
+                <div id="source-location-row" class="source-location-row">
                   <span data-icon="map-pin" style="display: inline-flex"></span>
                   <span id="source-location-text"></span>
                 </div>
@@ -1363,7 +1309,7 @@
               style="margin-top: 28px; margin-bottom: 14px"
             >
               <div class="view-header-col">
-                <h2 class="title-heading" id="source-titles-heading">Titles</h2>
+                <h2 class="view-title" id="source-titles-heading">Titles</h2>
               </div>
             </div>
             <div
@@ -1383,10 +1329,22 @@
           <div class="fs-interaction-catcher"></div>
           <div class="watch-controls-bar" id="w-controls-bar"></div>
           <div class="iframe-container">
+            <div
+              id="w-player-loader"
+              class="dots-loader w-player-loader"
+              style="display: none"
+            >
+              <span class="dot"></span><span class="dot"></span
+              ><span class="dot"></span>
+              <div
+                id="w-player-loader-msg"
+                class="w-player-loader-msg"
+                style="display: none"
+              ></div>
+            </div>
             <iframe
               id="main-iframe"
               src=""
-              frameborder="0"
               scrolling="no"
               referrerpolicy="origin"
               allow="
@@ -1396,7 +1354,6 @@
                 encrypted-media;
                 gyroscope;
               "
-              allowtransparency="true"
             ></iframe>
             <button
               type="button"
@@ -1414,6 +1371,7 @@
       data-icon="scroll-top"
       onclick="window.scrollTo({ top: 0, behavior: 'smooth' })"
     ></button>
+    <div id="filter-modal-overlay" class="filter-modal-overlay"></div>
     <div id="dynamic-modals-container"></div>
     <div
       id="options-sheet-overlay"

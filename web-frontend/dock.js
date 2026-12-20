@@ -8,7 +8,6 @@ Object.assign(app, {
   activePopoverShowId: null,
   watchedList: {},
   movieMediaCache: {},
-  homeShowcaseCache: null,
   exploreSets: null,
   showEpPages: {},
   uiPrefs: {
@@ -128,13 +127,14 @@ Object.assign(app, {
       const drop = keys.slice(0, keys.length - cfg.session * 2);
       for (let i = 0; i < drop.length; i++) delete source[drop[i]];
     }
-    const sanitizeItem = (item) => {
-      if (type === "episode") return this.sanitizeEpisodeSeason(item);
-      if (type === "show") return this.sanitizeShowDetails(item);
-      if (type === "similar") return this.sanitizeSimilarList(item);
-      if (type === "card") return this.sanitizeCardItem(item);
-      return item;
+    const sanMap = {
+      episode: "sanitizeEpisodeSeason",
+      show: "sanitizeShowDetails",
+      similar: "sanitizeSimilarList",
+      card: "sanitizeCardItem",
     };
+    const fn = sanMap[type];
+    const sanitizeItem = fn ? (item) => this[fn](item) : (item) => item;
     const buildSlice = (n) =>
       Object.fromEntries(
         keys.slice(-n).map((k) => [k, sanitizeItem(source[k])]),
@@ -184,6 +184,18 @@ Object.assign(app, {
       if (el) el.value = this.uiPrefs[prop] || def;
     });
   },
+  _getShowinfoBackdrops() {
+    const allBds = (this.currentShow?.images?.backdrops || []).filter(
+      (b) => b.file_path,
+    );
+    const tlBds = allBds.filter((b) => !b.iso_639_1 || b.iso_639_1 === "xx");
+    const eff = tlBds.length > 0 ? tlBds : allBds;
+    return eff.length > 0
+      ? eff.map((b) => b.file_path)
+      : this.currentShow?.backdrop_path
+        ? [this.currentShow.backdrop_path]
+        : [];
+  },
   applyShowinfoBackdropPref(showBd) {
     const v = this.$g("view-showinfo");
     const siHero = this.$g("si-hero");
@@ -193,45 +205,28 @@ Object.assign(app, {
       clearInterval(this.siHeroTimer);
       this.siHeroTimer = null;
     }
-    const allBds = (this.currentShow?.images?.backdrops || []).filter(
-      (b) => b.file_path,
-    );
-    const tlBds = allBds.filter((b) => !b.iso_639_1 || b.iso_639_1 === "xx");
-    const effectiveBds = tlBds.length > 0 ? tlBds : allBds;
-    let siBds =
-      effectiveBds.length > 0
-        ? effectiveBds.map((b) => b.file_path)
-        : this.currentShow?.backdrop_path
-          ? [this.currentShow.backdrop_path]
-          : [];
+    const siBds = this._getShowinfoBackdrops();
     const active = Boolean(showBd && siBds.length > 0);
     if (v) v.classList.toggle("no-backdrop", !active);
     document.body.classList.toggle("showinfo-no-backdrop", !active);
+    const setBg = (u, op) => {
+      [siBg, siBlur].forEach((el) => {
+        if (el) {
+          if (u !== null) el.style.backgroundImage = u;
+          el.style.opacity = op;
+        }
+      });
+    };
     if (!active) {
       if (siHero) siHero.style.opacity = "0";
-      if (siBg) {
-        siBg.style.backgroundImage = "none";
-        siBg.style.opacity = "0";
-      }
-      if (siBlur) {
-        siBlur.style.backgroundImage = "none";
-        siBlur.style.opacity = "0";
-      }
+      setBg("none", "0");
     } else {
       if (siHero) siHero.style.opacity = "1";
       if (this.currentShow && this.currentView === "showinfo") {
         const reqId = this.siReqId;
         this.preloadBg(siBds[0], (src) => {
           if (reqId !== this.siReqId || this.currentView !== "showinfo") return;
-          const bgUrl = "url('" + src + "')";
-          if (siBg) {
-            siBg.style.backgroundImage = bgUrl;
-            siBg.style.opacity = "1";
-          }
-          if (siBlur) {
-            siBlur.style.backgroundImage = bgUrl;
-            siBlur.style.opacity = "1";
-          }
+          setBg("url('" + src + "')", "1");
         });
         if (siBds.length > 1) {
           let sIdx = 0;
@@ -245,30 +240,16 @@ Object.assign(app, {
             this.preloadBg(siBds[sIdx], (src) => {
               if (reqId !== this.siReqId || this.currentView !== "showinfo")
                 return;
-              if (siBg) siBg.style.opacity = "0.2";
-              if (siBlur) siBlur.style.opacity = "0.2";
+              setBg(null, "0.2");
               setTimeout(() => {
                 if (reqId !== this.siReqId || this.currentView !== "showinfo")
                   return;
-                const nextBgUrl = "url('" + src + "')";
-                if (siBg) {
-                  siBg.style.backgroundImage = nextBgUrl;
-                  siBg.style.opacity = "1";
-                }
-                if (siBlur) {
-                  siBlur.style.backgroundImage = nextBgUrl;
-                  siBlur.style.opacity = "1";
-                }
+                setBg("url('" + src + "')", "1");
               }, 200);
             });
           }, 7000);
         }
       }
-    }
-    if (this.currentView === "showinfo") {
-      setTimeout(() => {
-        if (this.currentView === "showinfo") this.fitShowinfoMeta();
-      }, 460);
     }
   },
   updatePref(key, val) {
@@ -284,8 +265,6 @@ Object.assign(app, {
       key === "posterQuality"
     ) {
       this.updateActiveImageQualities(key);
-    } else if (key === "showBackdrop") {
-      this.applyShowinfoBackdropPref(val);
     } else if (key === "titleLogo") {
       if (this.currentView === "showinfo" && this.currentShow) {
         this.openShowinfo(
@@ -328,15 +307,11 @@ Object.assign(app, {
     });
   },
   updateActiveImageQualities(key) {
-    const bq = this.uiPrefs?.backdropQuality || "high";
-    const pq = this.uiPrefs?.posterQuality || "high";
-    const lq = this.uiPrefs?.logoQuality || "high";
-    const posterTmdb = this.getImageSize("poster", pq);
-    const stillTmdb = this.getImageSize("still", pq);
-    const backdropTmdb = this.getImageSize("backdrop", bq);
-    const logoTmdb = this.getImageSize("logo", lq);
-    const aniCover = this.getImageSize("ani", pq);
     if (key === "posterQuality") {
+      const pq = this.uiPrefs?.posterQuality || "high";
+      const posterTmdb = this.getImageSize("poster", pq);
+      const stillTmdb = this.getImageSize("still", pq);
+      const aniCover = this.getImageSize("ani", pq);
       const posterImgs = Array.from(document.querySelectorAll("img")).filter(
         (img) =>
           !img.classList.contains("title-logo") &&
@@ -356,9 +331,13 @@ Object.assign(app, {
       ).filter(
         (el) =>
           el.tagName !== "IMG" &&
-          el.id !== "hero-bg" &&
-          el.id !== "hero-blur-bg" &&
-          el.id !== "si-hero" &&
+          ![
+            "hero-bg",
+            "hero-blur-bg",
+            "si-hero",
+            "si-bg",
+            "si-blur-bg",
+          ].includes(el.id) &&
           !el.classList.contains("showinfo-hero"),
       );
       this.swapImageTargets(bgTargets, posterTmdb, aniCover);
@@ -385,48 +364,49 @@ Object.assign(app, {
         }
       }
     } else if (key === "backdropQuality") {
-      const bdEls = ["hero-bg", "hero-blur-bg", "si-hero"]
-        .map((id) => this.$g(id))
-        .filter(Boolean);
-      this.swapImageTargets(bdEls, backdropTmdb);
+      const backdropTmdb = this.getImageSize(
+        "backdrop",
+        this.uiPrefs?.backdropQuality || "high",
+      );
       this.swapImageTargets(
-        document.querySelectorAll(".showinfo-hero, #si-media-grid img"),
+        [
+          ...["hero-bg", "hero-blur-bg", "si-hero", "si-bg", "si-blur-bg"]
+            .map((id) => this.$g(id))
+            .filter(Boolean),
+          ...document.querySelectorAll(".showinfo-hero, #si-media-grid img"),
+        ],
         backdropTmdb,
       );
-      if (
-        this.currentView === "home" &&
-        this.heroItems &&
-        this.heroItems[this.heroIdx]?.backdrop_path
-      ) {
-        const hBg = this.$g("hero-bg"),
-          hBlur = this.$g("hero-blur-bg");
-        this.preloadBg(this.heroItems[this.heroIdx].backdrop_path, (src) => {
-          if (this.currentView === "home") {
-            if (hBg) hBg.style.backgroundImage = `url('${src}')`;
-            if (hBlur) hBlur.style.backgroundImage = `url('${src}')`;
-          }
-        });
-      }
-      if (this.currentView === "showinfo" && this.currentShow) {
-        const allBds = (this.currentShow.images?.backdrops || []).filter(
-          (b) => b.file_path,
-        );
-        const tlBds = allBds.filter(
-          (b) => !b.iso_639_1 || b.iso_639_1 === "xx",
-        );
-        const effectiveBds = tlBds.length > 0 ? tlBds : allBds;
-        const path =
-          (effectiveBds.length > 0 ? effectiveBds[0].file_path : null) ||
-          this.currentShow.backdrop_path;
-        const siHero = this.$g("si-hero");
-        if (siHero && path) {
+      const refreshBg = (view, path, idA, idB) => {
+        const elA = this.$g(idA),
+          elB = this.$g(idB);
+        if (this.currentView === view && path && (elA || elB)) {
           this.preloadBg(path, (src) => {
-            if (this.currentView === "showinfo" && siHero)
-              siHero.style.backgroundImage = `url('${src}')`;
+            if (this.currentView === view) {
+              if (elA) elA.style.backgroundImage = `url('${src}')`;
+              if (elB) elB.style.backgroundImage = `url('${src}')`;
+            }
           });
         }
-      }
+      };
+      refreshBg(
+        "home",
+        this.heroItems?.[this.heroIdx]?.backdrop_path,
+        "hero-bg",
+        "hero-blur-bg",
+      );
+      if (this.currentShow)
+        refreshBg(
+          "showinfo",
+          this._getShowinfoBackdrops()[0],
+          "si-bg",
+          "si-blur-bg",
+        );
     } else if (key === "logoQuality") {
+      const logoTmdb = this.getImageSize(
+        "logo",
+        this.uiPrefs?.logoQuality || "high",
+      );
       if (
         this.currentView === "home" &&
         this.heroItems &&
@@ -460,6 +440,22 @@ Object.assign(app, {
       }
     }
   },
+  _openHistoryModal(modalId, stateKey, replaceFrom = null) {
+    const el = this.$g(modalId);
+    if (el) el.classList.add("active");
+    document.body.classList.add("modal-open");
+    const curSt = window.history.state || {};
+    const nextSt = {
+      ...curSt,
+      modal: stateKey,
+      view: curSt.view || this.currentView,
+    };
+    if (replaceFrom && curSt.modal === replaceFrom) {
+      window.history.replaceState(nextSt, document.title, window.location.href);
+    } else if (curSt.modal !== stateKey) {
+      window.history.pushState(nextSt, "", window.location.href);
+    }
+  },
   toggleOptionsSheet() {
     this.collapseSideNav();
     const el = this.$g("options-sheet-overlay");
@@ -468,23 +464,12 @@ Object.assign(app, {
       this.closeOptionsSheet();
       return;
     }
-    el.classList.add("active");
-    document.body.classList.add("modal-open");
-    const curSt = window.history.state || {};
-    window.history.pushState(
-      {
-        ...curSt,
-        modal: "options_sheet",
-        view: this.currentView,
-      },
-      "",
-      window.location.href,
-    );
+    this._openHistoryModal("options-sheet-overlay", "options_sheet");
   },
   syncModalOpen() {
     if (
       !document.querySelector(
-        ".sheet-overlay.active, .custom-prompt-overlay.active, #trailer-modal.active, #media-lightbox-modal.active, #storage-modal.active, #customize-modal.active, #about-modal.active",
+        ".sheet-overlay.active, .custom-prompt-overlay.active, #trailer-modal.active, #media-lightbox-modal.active",
       )
     ) {
       document.body.classList.remove("modal-open");
@@ -546,13 +531,9 @@ Object.assign(app, {
         window.history.state &&
         window.history.state.modal === "options_sheet"
       ) {
-        const curSt = window.history.state || {};
-        const { modal, ...cleanSt } = curSt;
+        const { modal, ...cleanSt } = window.history.state;
         window.history.replaceState(
-          {
-            ...cleanSt,
-            view: cleanSt.view || this.currentView,
-          },
+          { ...cleanSt, view: cleanSt.view || this.currentView },
           document.title,
           window.location.href,
         );
@@ -585,7 +566,9 @@ Object.assign(app, {
             }
             if (wrap)
               wrap.innerHTML =
-                '<div class="dots-loader" id="trailer-loader" style="display:none;"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><iframe id="trailer-iframe" src="about:blank" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>';
+                '<div class="dots-loader" id="trailer-loader" style="display:none;">' +
+                DOTS_HTML +
+                '</div><iframe id="trailer-iframe" src="about:blank" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>';
           }
         },
       );
@@ -593,31 +576,7 @@ Object.assign(app, {
     }
     if (name === "customize") this.applyUiPrefs();
     if (name === "storage") this.updateStorageStats();
-    const el = this.$g(modalId);
-    if (el) el.classList.add("active");
-    document.body.classList.add("modal-open");
-    const curSt = window.history.state || {};
-    if (curSt.modal === "options_sheet") {
-      window.history.replaceState(
-        {
-          ...curSt,
-          modal: name,
-          view: curSt.view || this.currentView,
-        },
-        document.title,
-        window.location.href,
-      );
-    } else if (!curSt.modal || curSt.modal !== name) {
-      window.history.pushState(
-        {
-          ...curSt,
-          modal: name,
-          view: curSt.view || this.currentView,
-        },
-        "",
-        window.location.href,
-      );
-    }
+    this._openHistoryModal(modalId, name, "options_sheet");
   },
   setActiveView(viewId, navKey = null) {
     document
@@ -625,7 +584,7 @@ Object.assign(app, {
       .forEach((v) => v.classList.remove("active"));
     const targetEl = this.$g(`view-${viewId}`);
     if (targetEl) targetEl.classList.add("active");
-    const btns = document.querySelectorAll(".nav-btn");
+    const btns = document.querySelectorAll(".nav-btn:not(.nav-watch-exp-btn)");
     btns.forEach((btn) => btn.classList.remove("active"));
     if (navKey !== null) {
       const btnMap = { home: 0, explore: 1, mylist: 2, search: 3 };
@@ -636,14 +595,10 @@ Object.assign(app, {
       if (idx !== undefined && btns[idx] && isHomeReady)
         btns[idx].classList.add("active");
     }
+    if (typeof this.syncWatchNavMode === "function")
+      this.syncWatchNavMode(viewId === "watch");
   },
-  switchHeaderAnimation: function (
-    activeEl,
-    switchEl,
-    onSwitch,
-    targetActiveEl = null,
-    targetSwitchEl = null,
-  ) {
+  switchHeaderAnimation: function (activeEl, onSwitch, targetActiveEl = null) {
     if (!activeEl || this._isHeaderSwitching) {
       if (typeof onSwitch === "function") onSwitch();
       return;
@@ -668,16 +623,9 @@ Object.assign(app, {
     const sEl = el || this.$g("explore-switch-" + targetType);
     if (sEl) sEl.blur();
     const tEl = this.$g("explore-title");
-    const destSwitchEl = this.$g("explore-switch-" + prevType);
-    this.switchHeaderAnimation(
-      tEl,
-      sEl,
-      () => {
-        this.selectExploreCategory(targetType, false, false, true);
-      },
-      tEl,
-      destSwitchEl,
-    );
+    this.switchHeaderAnimation(tEl, () => {
+      this.selectExploreCategory(targetType, false, false, true);
+    });
   },
   homeScrollPos: 0,
   searchScrollPos: 0,
@@ -821,7 +769,6 @@ Object.assign(app, {
     document
       .querySelectorAll(".btn-clear-action")
       .forEach((b) => (b.innerHTML = TRASH_SVG));
-    this.renderStaticIcons();
     let parsed = this.$storeGet("mySavedList", {});
     this.myList = Array.isArray(parsed) ? {} : parsed;
     let clParsed = this.$storeGet("sh_custom_lists", []);
@@ -863,6 +810,7 @@ Object.assign(app, {
     if (gNav) gNav.classList.add("nav-ready");
     this.setupNavDrag();
     this.setupMinNavIdle();
+    this.setupWatchNavIdle();
     window.addEventListener(
       "resize",
       () => {
@@ -871,7 +819,6 @@ Object.assign(app, {
         if (this.lastPort !== isPort) {
           this.applyNavPosition(false);
         }
-        if (this.currentView === "showinfo") this.fitShowinfoMeta();
         document.querySelectorAll(".comp-net-dropdown").forEach((d) => {
           if (d.style.display === "block") this.adjustDropPosition(d);
         });
@@ -879,8 +826,6 @@ Object.assign(app, {
       { passive: true },
     );
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden")
-        this.flushAllPersistentCaches();
       if (
         document.visibilityState === "visible" &&
         this.currentView === "home"
@@ -891,8 +836,6 @@ Object.assign(app, {
     });
     window.addEventListener("orientationchange", () => {
       setTimeout(() => this.applyNavPosition(false), 120);
-      if (this.currentView === "showinfo")
-        setTimeout(() => this.fitShowinfoMeta(), 150);
     });
     document.addEventListener(
       "click",
@@ -916,7 +859,14 @@ Object.assign(app, {
       true,
     );
     window.addEventListener("blur", () => this.collapseSideNav());
-    document.addEventListener("fullscreenchange", () => this.collapseSideNav());
+    document.addEventListener("fullscreenchange", () => {
+      this.collapseSideNav();
+      if (
+        this.currentView === "watch" &&
+        typeof this.syncWatchNavMode === "function"
+      )
+        this.syncWatchNavMode(true);
+    });
     window.addEventListener("popstate", (e) => {
       if (this._closeActiveModal(true)) return;
       if (this.currentView === "watch") {
@@ -928,7 +878,6 @@ Object.assign(app, {
           (this.currentShow &&
             (this.currentShow.media_type || this.currentShow.type)) ||
           "tv";
-        this.blockWatchOnBack = true;
         const isTv = Boolean(
           showType === "tv" ||
           (this.currentShow &&
@@ -937,26 +886,20 @@ Object.assign(app, {
         );
         if (
           showId &&
-          (!e.state ||
-            e.state.view !== "showinfo" ||
-            String(e.state.id) !== String(showId))
+          e.state &&
+          e.state.view === "showinfo" &&
+          String(e.state.id) === String(showId)
         ) {
-          this.openShowinfo(showId, showType, true, false, isTv, isTv);
-          return;
+          this.scrollDownOnReturnToShowinfo = isTv;
+          this.scrollOverlayOnReturnToShowinfo = isTv;
+          if (isTv) this.showSiScrollOverlay(true);
         }
-        this.scrollDownOnReturnToShowinfo = isTv;
-        this.scrollOverlayOnReturnToShowinfo = isTv;
-        if (isTv) this.showSiScrollOverlay(true);
       }
       if (this.blockWatchOnBack && e.state && e.state.view === "watch") {
         window.history.back();
         return;
       }
       this.blockWatchOnBack = false;
-      if (!e.state || e.state.view !== "showinfo") {
-        const info = this.$g("si-infobox");
-        if (info) info.innerHTML = "";
-      }
       if (e.state) {
         if (e.state.view === "showinfo") {
           const isReturningToEpisodes = Boolean(e.state.sub === "episodes");
@@ -1013,14 +956,12 @@ Object.assign(app, {
             e.state.episode,
             false,
           );
-        else if (e.state.view === "movies")
-          this.selectExploreCategory("movie", false, true);
-        else if (e.state.view === "shows" || e.state.view === "series")
-          this.selectExploreCategory("tv", false, true);
-        else if (e.state.view === "people")
-          this.selectExploreCategory("person", false, true);
-        else if (e.state.view === "companies")
-          this.selectExploreCategory("company", false, true);
+        else if (this.exploreViewMap[e.state.view])
+          this.selectExploreCategory(
+            this.exploreViewMap[e.state.view],
+            false,
+            true,
+          );
         else if (e.state.view === "explore" && e.state.sub)
           this.selectExploreCategory(e.state.sub, false, true);
         else if (e.state.view === "explore") {
@@ -1085,6 +1026,13 @@ Object.assign(app, {
             d.style.minWidth = "";
             d.style.width = "";
           }
+          const inp = w.querySelector(
+            "input.filter-multi-input:not([readonly])",
+          );
+          if (inp && inp.value) {
+            inp.value = "";
+            if (this.syncMultiInputUI) this.syncMultiInputUI(inp, false);
+          }
         }
       });
       if (
@@ -1094,11 +1042,8 @@ Object.assign(app, {
       ) {
         document
           .querySelectorAll(
-            ".vote-fluctuate-msg.active, .ep-vote-fluctuate-msg.active",
+            ".vote-fluctuate-msg.active, .ep-vote-fluctuate-msg.active, .rating-hint-btn.active",
           )
-          .forEach((el) => el.classList.remove("active"));
-        document
-          .querySelectorAll(".rating-hint-btn.active")
           .forEach((el) => el.classList.remove("active"));
       }
       const popover = this.$g("add-to-list-popover");
@@ -1176,66 +1121,7 @@ Object.assign(app, {
     this.parseUrlOnLoad();
     setTimeout(() => this.hidePageReloadOverlay(), 3500);
   },
-  initAndroidPromoBanner: async function () {
-    if (this.$storeGet("sh_android_promo_dismissed", false)) return;
-    if (
-      this.currentView === "home" &&
-      !this.$g("view-home")?.classList.contains("loaded")
-    )
-      return;
-    if (this.$g("android-promo-toast")) return;
-    let downloadUrl = "https://github.com/rzocey/Strim/releases/latest";
-    try {
-      const res = await fetch(
-        "https://api.github.com/repos/rzocey/Strim/releases/latest",
-        { cache: "no-store" },
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const apkAsset = Array.isArray(data?.assets)
-          ? data.assets.find(
-              (a) =>
-                a &&
-                a.browser_download_url &&
-                /\.apk$/i.test(a.name || a.browser_download_url),
-            )
-          : null;
-        downloadUrl = apkAsset
-          ? apkAsset.browser_download_url
-          : data?.html_url || downloadUrl;
-      }
-    } catch (e) {}
-    if (
-      this.$storeGet("sh_android_promo_dismissed", false) ||
-      this.$g("android-promo-toast")
-    )
-      return;
-    const el = document.createElement("div");
-    el.id = "android-promo-toast";
-    el.className = "bottom-promo-toast";
-    el.innerHTML =
-      '<span class="bottom-promo-text">Get the Android app with a built-in adblocker</span>' +
-      '<span class="bottom-promo-actions">' +
-      '<a href="' +
-      downloadUrl +
-      '" target="_blank" rel="noopener noreferrer" class="bottom-promo-btn">Get App</a>' +
-      '<a href="https://github.com/rzocey/Strim/releases" target="_blank" rel="noopener noreferrer" class="bottom-promo-btn is-secondary">Release Page</a>' +
-      '<button type="button" class="bottom-promo-dismiss" id="android-promo-close-btn">Close</button>' +
-      '<button type="button" class="bottom-promo-dismiss" id="android-promo-dismiss-btn">Don\'t show again</button>' +
-      "</span>";
-    document.body.appendChild(el);
-    const closeBtn = this.$g("android-promo-close-btn");
-    if (closeBtn) {
-      closeBtn.onclick = () => el.remove();
-    }
-    const dismissBtn = this.$g("android-promo-dismiss-btn");
-    if (dismissBtn) {
-      dismissBtn.onclick = () => {
-        this.$storeSet("sh_android_promo_dismissed", true);
-        el.remove();
-      };
-    }
-  },
+  initAndroidPromoBanner: async function () {},
   parseUrlOnLoad: function () {
     const params = new URLSearchParams(window.location.search);
     let view = params.get("view") || "home";
@@ -1253,30 +1139,30 @@ Object.assign(app, {
       );
     }
     if (view === "showinfo") {
-      const id = params.get("id");
+      const id = this.decodeUrlId(params.get("id"));
       const type = params.get("type");
       if (id && type) {
         this.openShowinfo(id, type, true, true);
         return;
       }
     } else if (view === "watch") {
-      const id = params.get("id");
+      const id = this.decodeUrlId(params.get("id"));
       const type = params.get("type");
-      const s = params.get("season") || 1;
-      const e = params.get("episode") || 1;
+      const s = params.get("s") || params.get("season") || 1;
+      const e = params.get("e") || params.get("episode") || 1;
       if (id && type) {
         this.openWatch(id, type, s, e, true, true);
         return;
       }
     } else if (view === "person") {
-      const id = params.get("id");
+      const id = this.decodeUrlId(params.get("id"));
       const dept = params.get("dept") || "Acting";
       if (id) {
         this.openPerson(id, true, true, dept);
         return;
       }
     } else if (view === "source") {
-      const id = params.get("id");
+      const id = this.decodeUrlId(params.get("id"));
       const type = params.get("type") || "company";
       if (id) {
         this.openSource(id, type, "", true, true);
@@ -1338,19 +1224,21 @@ Object.assign(app, {
       this.sourceScrollPos = this.getScrollY();
     }
   },
+  exploreViewMap: {
+    movies: "movie",
+    shows: "tv",
+    series: "tv",
+    people: "person",
+    companies: "company",
+  },
   navigate: function (viewId, pushState = true, replaceState = false) {
     if (pushState) this.blockWatchOnBack = false;
     if (viewId !== "watch") this._hasInAppPrev = true;
-    if (viewId !== "blocklist") {
-      const cbm = this.$g("cat-block-menu");
-      if (cbm) cbm.style.display = "none";
-      const cbt = this.$g("btn-toggle-cat-block");
-      if (cbt) cbt.classList.remove("active");
-    }
+    this.$display(["cat-block-menu"], "none");
+    const cbt = this.$g("btn-toggle-cat-block");
+    if (cbt) cbt.classList.remove("active");
     if (viewId !== "home") this.stopRowAutoSlide();
     if (viewId !== "showinfo") {
-      const info = this.$g("si-infobox");
-      if (info) info.innerHTML = "";
       const cRow = this.$g("si-cast-row");
       if (cRow) cRow.scrollLeft = 0;
     }
@@ -1358,12 +1246,11 @@ Object.assign(app, {
       if (this.similarSearch) {
         this.similarSearch = null;
         this.similarScrollPos = 0;
-        const wrapEl = this.$g("similar-search-badge-wrap");
-        if (wrapEl) wrapEl.style.display = "none";
-        const syWrap = this.$g("search-year-sort-wrap");
-        if (syWrap) syWrap.style.display = "none";
-        const inp = this.$g("search-input");
-        if (inp) inp.style.display = "";
+        this.$display(
+          ["similar-search-badge-wrap", "search-year-sort-wrap"],
+          "none",
+        );
+        this.$display(["search-input"], "");
         const goBtn = document.querySelector("#view-search .btn-search-go");
         if (goBtn) goBtn.style.display = "";
       }
@@ -1380,50 +1267,22 @@ Object.assign(app, {
     if (this.currentView === "watch" && viewId !== "watch") {
       this.resetPlayerIframe();
     }
-    if (
-      viewId !== "movies" &&
-      viewId !== "shows" &&
-      viewId !== "series" &&
-      viewId !== "people" &&
-      viewId !== "companies" &&
-      viewId !== "showinfo"
-    ) {
+    if (!this.exploreViewMap[viewId] && viewId !== "showinfo") {
       this.returnFromShowinfoToExplore = false;
     }
-    if (
-      viewId !== "movies" &&
-      viewId !== "shows" &&
-      viewId !== "series" &&
-      viewId !== "showinfo" &&
-      viewId !== "watch"
-    ) {
+    if (!["movies", "shows", "series", "showinfo", "watch"].includes(viewId)) {
       if (typeof this.resetExploreRandom === "function")
         this.resetExploreRandom();
     }
-    let targetView = viewId;
-    if (
-      viewId === "movies" ||
-      viewId === "shows" ||
-      viewId === "series" ||
-      viewId === "people" ||
-      viewId === "companies"
-    )
-      targetView = "explore";
+    const targetView = this.exploreViewMap[viewId] ? "explore" : viewId;
     this.setActiveView(targetView, viewId);
-    const isReturningSimilar =
-      viewId === "search" &&
-      !pushState &&
-      this.similarSearch &&
-      this.similarScrollPos > 0;
-    const isReturningSearch =
-      viewId === "search" &&
-      !pushState &&
-      !this.similarSearch &&
-      this.searchScrollPos > 0;
-    const isReturningHome =
-      viewId === "home" && !pushState && this.homeScrollPos > 0;
-    if (!isReturningSimilar && !isReturningSearch && !isReturningHome)
-      this._scrollToY(0);
+    const isReturning =
+      (viewId === "search" &&
+        !pushState &&
+        (this.similarSearch ? this.similarScrollPos : this.searchScrollPos) >
+          0) ||
+      (viewId === "home" && !pushState && this.homeScrollPos > 0);
+    if (!isReturning) this._scrollToY(0);
     this.currentView = viewId;
     this.updateBackBtn(viewId);
     const pageTitle =
@@ -1440,7 +1299,7 @@ Object.assign(app, {
         blocklist: "Block List",
         history: "Watch History",
         browsing: "Browsing History",
-      }[viewId] || "Sarkoun - Personalized Media Indexer and Catalog";
+      }[viewId] || "Site Name";
     this.syncHistoryUrl(
       { view: viewId },
       pageTitle,
@@ -1463,38 +1322,33 @@ Object.assign(app, {
     } else if (viewId === "explore") {
       this.showExploreHub();
       this.hidePageReloadOverlay();
-    } else if (viewId === "movies") {
-      this.selectExploreCategory("movie", false, !pushState);
-    } else if (viewId === "shows" || viewId === "series") {
-      this.selectExploreCategory("tv", false, !pushState);
-    } else if (viewId === "people") {
-      this.selectExploreCategory("person", false, !pushState);
-    } else if (viewId === "companies") {
-      this.selectExploreCategory("company", false, !pushState);
+    } else if (this.exploreViewMap[viewId]) {
+      this.selectExploreCategory(
+        this.exploreViewMap[viewId],
+        false,
+        !pushState,
+      );
     } else if (viewId === "mylist") {
       if (pushState) {
         this.myListSub = "hub";
         this.activeCustomListId = null;
       }
-      this.loadMyList();
+      this.openMyListSub(
+        this.myListSub || "hub",
+        this.activeCustomListId || null,
+        false,
+      );
     } else if (viewId === "markedaswatched") {
       this.loadMarkedAsWatch();
       this.hidePageReloadOverlay();
     } else if (viewId === "blocklist") {
       this.closeBlockTitleSearch();
-      const cbm = this.$g("cat-block-menu");
-      if (cbm) cbm.style.display = "none";
-      const cbt = this.$g("btn-toggle-cat-block");
-      if (cbt) cbt.classList.remove("active");
       this.loadBlockList();
     } else if (viewId === "search") {
       if (this.similarSearch) {
         this.syncSimilarSearchHeader();
-        const recentsEl = this.$g("search-recents");
-        if (recentsEl) {
-          recentsEl.innerHTML = "";
-          recentsEl.style.display = "none";
-        }
+        this.$clear(["search-recents"]);
+        this.$display(["search-recents"], "none");
         const inp = this.$g("search-input");
         if (inp) inp.value = "";
         this.renderSimilarSearchResults();
@@ -1531,11 +1385,6 @@ Object.assign(app, {
       this.resetSearchInput(false);
       this.renderRecentSearches();
       if (inp) inp.focus();
-    } else if (target === "block") {
-      this.$g("block-search-input").value = "";
-      this.toggleClearBtn("block-search-input", "block-clear-btn");
-      this.$g("block-search-section").style.display = "none";
-      this.$g("block-search-input").focus();
     }
   },
   _closeActiveModal: function (fromPop = false) {
@@ -1546,6 +1395,10 @@ Object.assign(app, {
       ["person-ep-modal", () => this.closePersonEpisodesModal(null, fromPop)],
       ["ep-cast-modal", () => this.closeEpisodeCastModal(null, fromPop)],
       ["list-io-modal", () => this.closeListIoModal(null, fromPop)],
+      [
+        "filter-modal-overlay",
+        () => this.closeActiveFilterModal(null, fromPop),
+      ],
     ];
     if (fromPop) {
       entries.splice(
@@ -1579,14 +1432,14 @@ Object.assign(app, {
     const bBtn = this.$g("global-back-btn");
     if (bBtn) bBtn.blur();
     if (this._closeActiveModal(false)) return;
-    const info = this.$g("si-infobox");
-    if (info) info.innerHTML = "";
     if (this.currentView === "search") {
       this.saveRecentSearch();
       this.resetSearchInput();
     }
     if (this.currentView === "watch") {
-      this.playerGoBack();
+      this.resetPlayerIframe();
+      if (window.history.length > 1) window.history.back();
+      else this.navigate("home", false, true);
       return;
     }
     if (this.currentView === "showinfo") {
@@ -1610,29 +1463,15 @@ Object.assign(app, {
         return;
       }
     }
-    if (
-      ["movies", "shows", "series", "companies", "people"].includes(
-        this.currentView,
-      )
-    ) {
+    if (this.exploreViewMap[this.currentView]) {
       this.navigate("explore", false, true);
       return;
     }
     window.history.back();
   },
   showCustomPrompt: function (type, payload = null) {
-    const modal = this.$g("custom-prompt");
     const msg = this.$g("custom-prompt-msg");
     const btn = this.$g("custom-prompt-confirm-btn");
-    const clearWatched = {
-      m: "Clear all marked watched items?",
-      fn: () => {
-        app.watchedList = {};
-        app.$storeSet("sh_watched_list", app.watchedList);
-        app.loadMarkedAsWatch();
-        document.querySelectorAll(".watched-badge").forEach((b) => b.remove());
-      },
-    };
     const targetListName = payload
       ? app.customLists.find((l) => String(l.id) === String(payload))?.name ||
         "this list"
@@ -1643,14 +1482,6 @@ Object.assign(app, {
       ? `Add "${currentTitle}" to Blocklist? Unblock anytime from Options → Blocklist.`
       : "Add to Blocklist? Unblock anytime from Options → Blocklist";
     const cfg = {
-      mylist: {
-        m: "Clear entire My List?",
-        fn: () => {
-          app.myList = {};
-          app.$storeSet("mySavedList", app.myList);
-          app.loadMyList();
-        },
-      },
       clear_bookmark: {
         m: "Clear all bookmarks?",
         fn: () => {
@@ -1698,7 +1529,17 @@ Object.assign(app, {
           app.showToast("Blocklist cleared.");
         },
       },
-      markedaswatched: clearWatched,
+      markedaswatched: {
+        m: "Clear all marked watched items?",
+        fn: () => {
+          app.watchedList = {};
+          app.$storeSet("sh_watched_list", app.watchedList);
+          app.loadMarkedAsWatch();
+          document
+            .querySelectorAll(".watched-badge")
+            .forEach((b) => b.remove());
+        },
+      },
       clear_cache: {
         m: "Clear all cached data? bookmarks, custom lists, watch history, and preferences will remain safe.",
         fn: () => {
@@ -1725,18 +1566,7 @@ Object.assign(app, {
       }
       cfg.fn(isBlock);
     };
-    modal.classList.add("active");
-    document.body.classList.add("modal-open");
-    if (
-      !window.history.state ||
-      window.history.state.modal !== "custom_prompt"
-    ) {
-      window.history.pushState(
-        { modal: "custom_prompt", view: this.currentView },
-        "",
-        window.location.href,
-      );
-    }
+    this._openHistoryModal("custom-prompt", "custom_prompt");
   },
   closeCustomPrompt: function (e = null, fromPop = false) {
     this._closeHistoryModal("custom-prompt", "custom_prompt", e, fromPop);
@@ -1769,18 +1599,10 @@ Object.assign(app, {
     const isBrowsing = type === "browsing";
     const tBtn = this.$g("history-switch-titles");
     const bBtn = this.$g("history-switch-browsing");
-    if (tBtn) {
-      tBtn.innerHTML = SWITCH_TITLES_SVG;
-      tBtn.classList.toggle("active", !isBrowsing);
-    }
-    if (bBtn) {
-      bBtn.innerHTML = SWITCH_BROWSING_SVG;
-      bBtn.classList.toggle("active", isBrowsing);
-    }
+    if (tBtn) tBtn.classList.toggle("active", !isBrowsing);
+    if (bBtn) bBtn.classList.toggle("active", isBrowsing);
     const hist = this.getHistoryStore(type);
     if (!isBrowsing) {
-      const titleEl = this.$g("history-view-title");
-      if (titleEl) titleEl.innerText = "Watch History";
       const grid = this.$g("history-grid");
       const btn = this.$g("clear-history-btn");
       if (hist.length > 0 && grid) {
@@ -1839,50 +1661,13 @@ Object.assign(app, {
       this.currentView === "browsing"
         ? document.querySelector("#view-browsing .view-title")
         : this.$g("history-view-title");
-    this.switchHeaderAnimation(tEl, sEl, () => {
+    this.switchHeaderAnimation(tEl, () => {
       this.navigate(
         targetSub === "browsing" ? "browsing" : "history",
         false,
         true,
       );
     });
-  },
-  _switchListView: function (
-    fromBtnId,
-    fromTitleId,
-    toTitleId,
-    toBtnId,
-    destView,
-  ) {
-    const sEl = this.$g(fromBtnId);
-    if (sEl) sEl.blur();
-    this.switchHeaderAnimation(
-      this.$g(fromTitleId),
-      sEl,
-      () => {
-        this.navigate(destView);
-      },
-      this.$g(toTitleId),
-      this.$g(toBtnId),
-    );
-  },
-  switchMyListSub: function () {
-    this._switchListView(
-      "mylist-watched-btn",
-      "mylist-view-title",
-      "markedaswatched-view-title",
-      "markedaswatched-switch-title",
-      "markedaswatched",
-    );
-  },
-  switchWatchedSub: function () {
-    this._switchListView(
-      "markedaswatched-switch-title",
-      "markedaswatched-view-title",
-      "mylist-view-title",
-      "mylist-watched-btn",
-      "mylist",
-    );
   },
   saveBrowsingHistory: function (item) {
     if (!item || !item.id) return;
@@ -1913,14 +1698,7 @@ Object.assign(app, {
     this.lastExploreType = "";
     if (this.currentView === "home") this.loadHome(true);
     else if (this.currentView === "explore") this.populateExploreHubPosters();
-    else if (
-      this.currentView === "movies" ||
-      this.currentView === "shows" ||
-      this.currentView === "series" ||
-      this.currentView === "people" ||
-      this.currentView === "companies"
-    )
-      this.resetExplore(true);
+    else if (this.exploreViewMap[this.currentView]) this.resetExplore(true);
     else if (this.currentView === "markedaswatched") this.loadMarkedAsWatch();
   },
   toggleBlockTitleSearch: function () {
@@ -1954,39 +1732,31 @@ Object.assign(app, {
       this.triggerBlockSearch();
     }, 450);
   },
-  toggleCatBlockMenu: function () {
+  toggleCatBlockMenu: function (forceState = null) {
     const menu = this.$g("cat-block-menu");
     const btn = this.$g("btn-toggle-cat-block");
     if (!menu) return;
-    if (menu.style.display === "none" || !menu.style.display) {
-      menu.style.display = "block";
+    const isOpen = menu.classList.contains("filter-modal-open");
+    const nextOpen = forceState !== null ? Boolean(forceState) : !isOpen;
+    if (nextOpen) {
+      this._openFilterModal("block");
       if (btn) btn.classList.add("active");
-      this.renderAllBlockFilterTags();
+      this.renderAllFilterTags("block");
       this.updateTypeInputWidth("block");
     } else {
-      menu.style.display = "none";
+      this.closeActiveFilterModal();
       if (btn) btn.classList.remove("active");
     }
   },
   getBlockMultiList: function (key) {
     return this.getMultiList(key, "block");
   },
-  addBlockFilter: function (key, id, name) {
-    this.addMultiFilter(key, id, name, "", "block");
-  },
   removeBlockFilter: function (key, id) {
     this.removeMultiFilter(key, id, "block");
-  },
-  renderBlockFilterTags: function (key) {
-    this.renderFilterTags(key, "block");
-  },
-  renderAllBlockFilterTags: function () {
-    this.renderAllFilterTags("block");
   },
   clearAllBlockCategoryInputs: function () {
     this.clearType("block");
     this.blockMulti = Object.fromEntries(this.blockKeys.map((k) => [k, []]));
-    this.updateGenre2Visibility();
     this.renderAllFilterTags("block");
     this.blockKeys.forEach((k) => {
       const fk = this.getFieldKey(k);
@@ -2049,6 +1819,7 @@ Object.assign(app, {
       this.$storeSet("sh_cat_blocklist", this.catBlocklist);
     }
     this.clearAllBlockCategoryInputs();
+    this.closeActiveFilterModal();
     this.loadBlockList();
     this.triggerGlobalRefresh();
   },
@@ -2072,8 +1843,8 @@ Object.assign(app, {
       Boolean(this.watchedList && this.watchedList[eid]),
     );
     btn.innerHTML = isW ? EYE_SVG(20, 20, false) : EYE_SVG(20, 20, true);
-    btn.style.color = isW ? "#4ade80" : "white";
-    btn.style.borderColor = isW ? "#4ade80" : "rgba(255,255,255,0.3)";
+    btn.style.color = isW ? "#4ade80" : "#ffffff";
+    btn.style.borderColor = isW ? "#4ade80" : "#ffffff4d";
     btn.classList.toggle("watched", isW);
   },
   saveHistory: function (
@@ -2101,23 +1872,32 @@ Object.assign(app, {
     const syWrap = this.$g("search-year-sort-wrap");
     if (syWrap) syWrap.style.display = "none";
   },
+  cycleSearchYearSort: function () {
+    const next = !this.searchYearSortOrder
+      ? "desc"
+      : this.searchYearSortOrder === "desc"
+        ? "asc"
+        : null;
+    this.setSearchYearSort(next);
+  },
+  _rerunCurrentSearch: function () {
+    const query = this.$g("search-input")?.value.trim();
+    if (this.lastSearchQuery === query && this.lastSearchFullResults)
+      this.renderCurrentSearchResults(query);
+    else if (query && query.length >= 2) this.executeSearch(query);
+  },
   setSearchYearSort: function (order) {
     if (this.similarSearch) return;
     this.searchYearSortOrder =
-      this.searchYearSortOrder === order ? null : order;
+      !order || this.searchYearSortOrder === order ? null : order;
     this.syncYearSortBtns("search-year-sort", this.searchYearSortOrder);
-    const query = this.$g("search-input")?.value.trim();
-    if (this.lastSearchQuery === query && this.lastSearchFullResults) {
-      this.renderCurrentSearchResults(query);
-      return;
-    }
-    if (query && query.length >= 2) this.executeSearch(query);
+    this._rerunCurrentSearch();
   },
   getCustomListEmptyHtml: function (listName) {
     const plusMock =
       '<span class="msg-box-btn-mock">' + PLUS_SVG(11, 11, 4) + "</span>";
     const starMock = `<span class="msg-box-btn-mock saved">${STAR_SVG(12, 12)}</span>`;
-    return `<div class="msg-box-title">${listName || "List"} is empty</div><div class="msg-box-sub">Add shows or movies using the ${plusMock} or ${starMock}</div>`;
+    return `<div class="msg-box-title">${this.escListHtml(listName || "List")} is empty</div><div class="msg-box-sub">Add shows or movies using the ${plusMock} or ${starMock}</div>`;
   },
   renderGridList: function (gridId, btnId, items, emptyMsg, cardHistoryType) {
     const grid = this.$g(gridId);
@@ -2132,13 +1912,6 @@ Object.assign(app, {
         .join("");
       if (btn) btn.style.display = "inline-flex";
     }
-  },
-  loadMyList: function () {
-    this.openMyListSub(
-      this.myListSub || "hub",
-      this.activeCustomListId || null,
-      false,
-    );
   },
   dedupSavedItems: function (rawList, requirePoster = false) {
     const seen = new Set();
@@ -2157,14 +1930,12 @@ Object.assign(app, {
     });
   },
   openMyListSub: function (sub = "hub", listId = null, pushState = true) {
-    this.myListSub = sub;
     this.activeCustomListId = listId;
     const hubEl = this.$g("mylist-hub");
     const customHubEl = this.$g("mylist-custom-hub");
-    const catalogWrapEl = this.$g("mylist-catalog-wrap");
+    const catalogGridEl = this.$g("mylist-grid");
     const titleEl = this.$g("mylist-view-title");
     const clearBtn = this.$g("clear-mylist-btn");
-    const watchedBtn = this.$g("mylist-watched-btn");
     const renameBtn = this.$g("mylist-rename-btn");
     const bookmarkIoEl = this.$g("bookmark-io-actions");
     this.toggleRenameListInput(false);
@@ -2196,9 +1967,8 @@ Object.assign(app, {
       bookmark: {
         hub: "none",
         custom: "none",
-        catalog: "block",
+        catalog: "grid",
         title: "Bookmark",
-        watched: "none",
         rename: "none",
         clear: bDetailSorted.length > 0,
         page: "Bookmark - My List",
@@ -2209,7 +1979,6 @@ Object.assign(app, {
         custom: "block",
         catalog: "none",
         title: "Custom List",
-        watched: "none",
         rename: "none",
         clear: false,
         page: "Custom List - My List",
@@ -2218,9 +1987,8 @@ Object.assign(app, {
       custom_detail: {
         hub: "none",
         custom: "none",
-        catalog: "block",
+        catalog: "grid",
         title: listName,
-        watched: "none",
         rename: "inline-flex",
         clear: listItems.length > 0,
         page: `${listName} - My List`,
@@ -2231,7 +1999,6 @@ Object.assign(app, {
         custom: "none",
         catalog: "none",
         title: "My List",
-        watched: "inline-flex",
         rename: "none",
         clear: false,
         page: "My List",
@@ -2249,9 +2016,8 @@ Object.assign(app, {
     this.updateBackBtn("mylist");
     if (hubEl) hubEl.style.display = cfg.hub;
     if (customHubEl) customHubEl.style.display = cfg.custom;
-    if (catalogWrapEl) catalogWrapEl.style.display = cfg.catalog;
+    if (catalogGridEl) catalogGridEl.style.display = cfg.catalog;
     if (titleEl) titleEl.innerText = cfg.title;
-    if (watchedBtn) watchedBtn.style.display = cfg.watched;
     if (renameBtn) renameBtn.style.display = cfg.rename;
     if (bookmarkIoEl)
       bookmarkIoEl.style.display = mode === "bookmark" ? "inline-flex" : "none";
@@ -2287,20 +2053,52 @@ Object.assign(app, {
     );
     this.hidePageReloadOverlay();
   },
-  renderCollageHtml: function (items, layoutType = "hub") {
-    const maxCount = layoutType === "custom" ? 6 : 4;
+  _collageImgHtml: function (url, attrs = "") {
+    return (
+      '<div class="mylist-collage-item"' +
+      attrs +
+      '><img class="mylist-collage-img" src="' +
+      url +
+      '" alt="" loading="lazy" onload="requestAnimationFrame(() => this.classList.add(\'loaded\'))"></div>'
+    );
+  },
+  renderCollageHtml: function (items) {
     const list = (items || [])
       .filter((i) => i && (i.poster_path || i.backdrop_path))
-      .slice(0, maxCount);
+      .slice(0, 6);
     const len = list.length;
     const cache = this._collageBannerCache || {};
+    const mkDots = (id) =>
+      '<div class="dots-loader" id="' +
+      id +
+      '" style="display:none;">' +
+      DOTS_HTML +
+      "</div>";
+    const peBox = (id, boxCls, closeFn, hdrCls, hdrHtml, midHtml, lpfx) =>
+      '<div id="' +
+      id +
+      '" class="custom-prompt-overlay" onclick="app.' +
+      closeFn +
+      '(event)"><div class="person-ep-box' +
+      boxCls +
+      '" onclick="event.stopPropagation()"><div class="pe-header' +
+      hdrCls +
+      '">' +
+      hdrHtml +
+      '<button type="button" class="sheet-close-btn pe-close-btn" onclick="app.' +
+      closeFn +
+      '()">&times;</button></div>' +
+      midHtml +
+      '<div class="pe-list-wrap"><div id="' +
+      lpfx +
+      '-loader" class="pe-loader-overlay" style="display:none;">' +
+      DOTS_HTML +
+      '</div><div id="' +
+      lpfx +
+      '-list" class="pe-ep-list"></div></div></div></div>';
     const h = [];
     for (let idx = 0; idx < len; idx++) {
       const it = list[idx];
-      const isBannerSlot =
-        (layoutType === "hub" && len === 2) ||
-        (layoutType === "hub" && len === 3 && idx === 2) ||
-        (layoutType === "custom" && len === 1 && idx === 0);
       const mType =
         it.media_type === "movie"
           ? "movie"
@@ -2310,30 +2108,22 @@ Object.assign(app, {
               ? "movie"
               : "tv";
       const cKey = mType + "_" + String(it.id);
-      let bgUrl = "";
-      let attrs = "";
-      if (isBannerSlot) {
-        bgUrl =
-          cache[cKey] ||
-          (it.backdrop_path
-            ? this.getImg(it.backdrop_path, "backdrop")
-            : this.getImg(it.poster_path, "poster"));
-        attrs =
-          ' data-banner-id="' +
+      const isSingle = len === 1 && idx === 0;
+      const bgUrl = isSingle
+        ? cache[cKey] ||
+          this.getImg(
+            it.backdrop_path || it.poster_path,
+            it.backdrop_path ? "backdrop" : "poster",
+          )
+        : this.getImg(it.poster_path || it.backdrop_path, "poster");
+      const attrs = isSingle
+        ? ' data-banner-id="' +
           String(it.id) +
           '" data-banner-type="' +
           mType +
-          '"';
-      } else {
-        bgUrl = this.getImg(it.poster_path || it.backdrop_path, "poster");
-      }
-      h.push(
-        '<div class="mylist-collage-item"' +
-          attrs +
-          '><img class="mylist-collage-img" src="' +
-          bgUrl +
-          '" alt="" loading="lazy" onload="requestAnimationFrame(() => this.classList.add(\'loaded\'))"></div>',
-      );
+          '"'
+        : "";
+      h.push(this._collageImgHtml(bgUrl, attrs));
     }
     return h.join("");
   },
@@ -2360,15 +2150,13 @@ Object.assign(app, {
     };
     nextImg.src = url;
   },
-  applyCollageLayoutClass: function (collageEl, layoutType, count) {
+  applyCollageLayoutClass: function (collageEl, count) {
     if (!collageEl) return;
-    const classes = Array.from(collageEl.classList).filter(
-      (c) => c.startsWith("collage-hub-") || c.startsWith("collage-custom-"),
-    );
-    classes.forEach((c) => collageEl.classList.remove(c));
-    const maxC = layoutType === "custom" ? 6 : 4;
-    const n = Math.min(maxC, count || 0);
-    if (n > 0) collageEl.classList.add("collage-" + layoutType + "-" + n);
+    Array.from(collageEl.classList)
+      .filter((c) => c.startsWith("collage-custom-"))
+      .forEach((c) => collageEl.classList.remove(c));
+    const n = Math.min(6, count || 0);
+    if (n > 0) collageEl.classList.add("collage-custom-" + n);
   },
   hydrateCollageBanners: function (rootEl) {
     if (!rootEl) return;
@@ -2401,21 +2189,11 @@ Object.assign(app, {
         .then((res) => {
           const list = res && Array.isArray(res.backdrops) ? res.backdrops : [];
           if (list.length === 0) return;
-          const enBacks = list
-            .filter((b) => b && b.file_path && b.iso_639_1 === "en")
-            .sort(
-              (a, b) =>
-                (b.vote_average || 0) - (a.vote_average || 0) ||
-                (b.vote_count || 0) - (a.vote_count || 0),
-            );
-          const anyBacks = list
-            .filter((b) => b && b.file_path)
-            .sort(
-              (a, b) =>
-                (b.vote_average || 0) - (a.vote_average || 0) ||
-                (b.vote_count || 0) - (a.vote_count || 0),
-            );
-          const chosen = enBacks[0] || anyBacks[0];
+          const byScore = (a, b) =>
+            (b.vote_average || 0) - (a.vote_average || 0) ||
+            (b.vote_count || 0) - (a.vote_count || 0);
+          const sorted = list.filter((b) => b && b.file_path).sort(byScore);
+          const chosen = sorted.find((b) => b.iso_639_1 === "en") || sorted[0];
           if (!chosen || !chosen.file_path) return;
           const url = this.getImg(chosen.file_path, "backdrop");
           this._collageBannerCache[cKey] = url;
@@ -2437,13 +2215,13 @@ Object.assign(app, {
       this.exploreSets &&
       (this.exploreSets.movie?.length || this.exploreSets.tv?.length)
     ) {
-      const mFlat = (this.exploreSets.movie || []).flat();
-      const sFlat = (this.exploreSets.tv || []).flat();
-      const maxL = Math.max(mFlat.length, sFlat.length);
-      for (let i = 0; i < maxL; i++) {
-        if (mFlat[i]) pool.push(mFlat[i]);
-        if (sFlat[i]) pool.push(sFlat[i]);
-      }
+      pool = this.zipInterleave(
+        [
+          (this.exploreSets.movie || []).flat(),
+          (this.exploreSets.tv || []).flat(),
+        ],
+        (u) => u,
+      );
     } else if (
       this._myListPlaceholderPool &&
       this._myListPlaceholderPool.length >= 12
@@ -2461,17 +2239,11 @@ Object.assign(app, {
             page: 1,
           }).catch(() => ({ results: [] })),
         ]);
-        const mUrls = (mRes?.results || [])
-          .filter((i) => i && i.poster_path)
-          .map((i) => this.getImg(i.poster_path, "poster"));
-        const sUrls = (sRes?.results || [])
-          .filter((i) => i && i.poster_path)
-          .map((i) => this.getImg(i.poster_path, "poster"));
-        const maxL = Math.max(mUrls.length, sUrls.length);
-        for (let i = 0; i < maxL; i++) {
-          if (mUrls[i]) pool.push(mUrls[i]);
-          if (sUrls[i]) pool.push(sUrls[i]);
-        }
+        const toUrls = (res) =>
+          (res?.results || [])
+            .filter((i) => i && i.poster_path)
+            .map((i) => this.getImg(i.poster_path, "poster"));
+        pool = this.zipInterleave([toUrls(mRes), toUrls(sRes)], (u) => u);
         this._myListPlaceholderPool = pool;
       } catch (e) {}
     }
@@ -2486,92 +2258,70 @@ Object.assign(app, {
     return out;
   },
   renderMyListHub: function () {
-    const renderSlot = (collageEl, items, slotOffset, isStillEmpty) => {
-      const card = collageEl.closest(".mylist-hub-card");
+    const renderSlot = (collageId, items, slotOffset, isStillEmpty) => {
+      const col = this.$g(collageId);
+      if (!col) return;
+      const card = col.closest(".mylist-hub-card");
       const shape = card
         ? card.querySelector(".mylist-folder-shape") || card
         : null;
       if (items.length > 0) {
-        this.applyCollageLayoutClass(collageEl, "custom", items.length);
-        collageEl.innerHTML = this.renderCollageHtml(items, "custom");
-        this.hydrateCollageBanners(collageEl);
+        this.applyCollageLayoutClass(col, items.length);
+        col.innerHTML = this.renderCollageHtml(items);
+        this.hydrateCollageBanners(col);
         if (shape) this.applyCardPosterBg(shape, items[0].poster_path);
       } else {
-        this.applyCollageLayoutClass(collageEl, "custom", 0);
-        collageEl.innerHTML = "";
+        this.applyCollageLayoutClass(col, 0);
+        col.innerHTML = "";
         if (shape) shape.style.backgroundColor = "";
         this.getMyListPlaceholderUrls(slotOffset).then((urls) => {
-          if (urls.length > 0 && isStillEmpty()) {
-            this.applyCollageLayoutClass(
-              collageEl,
-              "custom",
-              Math.min(6, urls.length),
-            );
-            collageEl.innerHTML = urls
-              .map(
-                (u) =>
-                  '<div class="mylist-collage-item"><img class="mylist-collage-img" src="' +
-                  u +
-                  '" alt="" loading="lazy" onload="requestAnimationFrame(() => this.classList.add(\'loaded\'))"></div>',
-              )
-              .join("");
+          if (urls.length > 0 && isStillEmpty(col)) {
+            this.applyCollageLayoutClass(col, Math.min(6, urls.length));
+            col.innerHTML = urls.map((u) => this._collageImgHtml(u)).join("");
           }
         });
       }
     };
-    const bCollage = this.$g("hub-collage-bookmark");
-    if (bCollage) {
-      const bDedup = this.dedupSavedItems(
-        Object.values(this.myList || {}),
-        true,
-      );
-      renderSlot(
-        bCollage,
-        bDedup.slice(0, 6),
-        0,
-        () => Object.keys(this.myList || {}).length === 0,
-      );
-    }
-    const cCollage = this.$g("hub-collage-custom");
-    if (cCollage) {
-      const watchedEntries = Object.values(this.watchedList || {})
-        .filter((it) => it && it.id && it.poster_path)
-        .map((it, itIdx) => ({
-          item: it,
-          time:
-            typeof it.addedAt === "number" && it.addedAt > 0
-              ? it.addedAt
-              : (itIdx + 1) * 1000,
-        }));
-      const allCustom = (this.customLists || [])
-        .flatMap((cl, clIdx) => {
-          const listTime =
-            parseInt(String(cl.id).replace(/\D/g, ""), 10) ||
-            (clIdx + 1) * 1000000;
-          return Object.values(cl.items || {})
-            .filter((it) => it && it.id && it.poster_path)
-            .map((it, itIdx) => ({
-              item: it,
-              time:
-                typeof it.addedAt === "number" && it.addedAt > 0
-                  ? it.addedAt
-                  : listTime + (itIdx + 1) * 1000,
-            }));
-        })
-        .concat(watchedEntries)
-        .sort((a, b) => b.time - a.time);
-      const seen = new Set();
-      const cItems = [];
-      for (const entry of allCustom) {
-        const idKey = String(entry.item.id);
-        if (!seen.has(idKey)) {
-          seen.add(idKey);
-          cItems.push(entry.item);
-          if (cItems.length >= 6) break;
-        }
+    renderSlot(
+      "hub-collage-bookmark",
+      this.dedupSavedItems(Object.values(this.myList || {}), true).slice(0, 6),
+      0,
+      () => Object.keys(this.myList || {}).length === 0,
+    );
+    const toTimed = (it, idx, base = 0) => ({
+      item: it,
+      time:
+        typeof it.addedAt === "number" && it.addedAt > 0
+          ? it.addedAt
+          : base + (idx + 1) * 1000,
+    });
+    const withPoster = (map) =>
+      Object.values(map || {}).filter((it) => it && it.id && it.poster_path);
+    const allCustom = (this.customLists || [])
+      .flatMap((cl, clIdx) => {
+        const base =
+          parseInt(String(cl.id).replace(/\D/g, ""), 10) ||
+          (clIdx + 1) * 1000000;
+        return withPoster(cl.items).map((it, i) => toTimed(it, i, base));
+      })
+      .concat(withPoster(this.watchedList).map((it, i) => toTimed(it, i)))
+      .sort((a, b) => b.time - a.time);
+    const seen = new Set(),
+      cItems = [];
+    for (const entry of allCustom) {
+      const idKey = String(entry.item.id);
+      if (!seen.has(idKey)) {
+        seen.add(idKey);
+        cItems.push(entry.item);
+        if (cItems.length >= 6) break;
       }
-      renderSlot(cCollage, cItems, 1, () => cCollage.children.length === 0);
     }
+    renderSlot(
+      "hub-collage-custom",
+      cItems,
+      1,
+      (col) => col.children.length === 0,
+    );
   },
   applyCardPosterBg: function (cardEl, posterPath) {
     if (!posterPath) return;
@@ -2600,61 +2350,53 @@ Object.assign(app, {
   renderCustomListHub: function () {
     const grid = this.$g("mylist-custom-grid");
     if (!grid) return;
-    const watchedRaw = Object.values(this.watchedList || {});
-    const watchedItems = this.sortByAddedAt(watchedRaw)
-      .filter((i) => i && (i.poster_path || i.backdrop_path))
-      .slice(0, 6);
-    const watchedCollage =
-      watchedItems.length > 0
-        ? '<div class="mylist-card-collage collage-custom-' +
-          watchedItems.length +
-          '">' +
-          this.renderCollageHtml(watchedItems, "custom") +
-          '</div><div class="mylist-card-overlay"></div>'
-        : "";
-    const watchedCard =
-      '<div class="custom-list-card" onclick="app.navigate(\'markedaswatched\')">' +
-      watchedCollage +
-      '<div class="custom-list-card-title">Watched</div></div>';
-    const customLists = this.customLists || [];
-    const customItemsList = [];
-    const customCards = customLists
-      .map((cl) => {
-        const rawItems = Object.values(cl.items || {});
-        const items = this.sortByAddedAt(rawItems)
-          .filter((i) => i && (i.poster_path || i.backdrop_path))
-          .slice(0, 6);
-        customItemsList.push(items);
-        const collageHtml =
-          items.length > 0
-            ? '<div class="mylist-card-collage collage-custom-' +
-              items.length +
-              '">' +
-              this.renderCollageHtml(items, "custom") +
-              '</div><div class="mylist-card-overlay"></div>'
-            : "";
-        return (
-          "<div class=\"custom-list-card\" onclick=\"app.openMyListSub('custom_detail', '" +
-          cl.id +
-          "')\">" +
-          collageHtml +
-          '<button type="button" class="custom-list-del-btn" onclick="event.stopPropagation();app.confirmDeleteCustomList(\'' +
-          cl.id +
-          '\')" title="Delete List">&times;</button><div class="custom-list-card-title">' +
-          this.escListHtml(cl.name) +
-          "</div></div>"
-        );
-      })
+    const cardItems = [];
+    const makeCard = (rawList, title, clickAct, delBtn = "") => {
+      const items = this.sortByAddedAt(rawList)
+        .filter((i) => i && (i.poster_path || i.backdrop_path))
+        .slice(0, 6);
+      cardItems.push(items);
+      const collageHtml =
+        items.length > 0
+          ? '<div class="mylist-card-collage collage-custom-' +
+            items.length +
+            '">' +
+            this.renderCollageHtml(items) +
+            '</div><div class="mylist-card-overlay"></div>'
+          : "";
+      return (
+        '<div class="custom-list-card" onclick="' +
+        clickAct +
+        '">' +
+        collageHtml +
+        delBtn +
+        '<div class="custom-list-card-title">' +
+        title +
+        "</div></div>"
+      );
+    };
+    const watchedCard = makeCard(
+      Object.values(this.watchedList || {}),
+      "Watched",
+      "app.navigate('markedaswatched')",
+    );
+    const customCards = (this.customLists || [])
+      .map((cl) =>
+        makeCard(
+          Object.values(cl.items || {}),
+          this.escListHtml(cl.name),
+          "app.openMyListSub('custom_detail', '" + cl.id + "')",
+          '<button type="button" class="custom-list-del-btn" onclick="event.stopPropagation();app.showCustomPrompt(\'delete_custom_list\',\'' +
+            cl.id +
+            '\')" title="Delete List">&times;</button>',
+        ),
+      )
       .join("");
     grid.innerHTML = watchedCard + customCards;
     this.hydrateCollageBanners(grid);
-    if (watchedItems.length > 0 && grid.children[0]) {
-      this.applyCardPosterBg(grid.children[0], watchedItems[0].poster_path);
-    }
-    customItemsList.forEach((items, idx) => {
-      if (items.length > 0 && grid.children[idx + 1]) {
-        this.applyCardPosterBg(grid.children[idx + 1], items[0].poster_path);
-      }
+    cardItems.forEach((items, idx) => {
+      if (items.length > 0 && grid.children[idx])
+        this.applyCardPosterBg(grid.children[idx], items[0].poster_path);
     });
   },
   validateListName: function (name, excludeId = null) {
@@ -2689,19 +2431,16 @@ Object.assign(app, {
     if (trigger) trigger.style.display = show ? "none" : "inline-flex";
     if (wrap) wrap.style.display = show ? "inline-flex" : "none";
     if (show && input) {
-      if (isRename) {
-        const target = (this.customLists || []).find(
-          (l) => String(l.id) === String(this.activeCustomListId),
-        );
-        input.value = target ? target.name : "";
-        setTimeout(() => {
-          input.focus();
-          input.select();
-        }, 60);
-      } else {
-        input.value = "";
-        setTimeout(() => input.focus(), 60);
-      }
+      const target = isRename
+        ? (this.customLists || []).find(
+            (l) => String(l.id) === String(this.activeCustomListId),
+          )
+        : null;
+      input.value = target ? target.name : "";
+      setTimeout(() => {
+        input.focus();
+        if (isRename) input.select();
+      }, 60);
     } else if (input) {
       input.value = "";
     }
@@ -2752,9 +2491,6 @@ Object.assign(app, {
     document.title = `${targetList.name} - My List`;
     this.toggleRenameListInput(false);
     this.showToast(`List renamed to "${targetList.name}".`);
-  },
-  confirmDeleteCustomList: function (listId) {
-    this.showCustomPrompt("delete_custom_list", listId);
   },
   saveCustomLists(toastMsg) {
     this.$storeSet("sh_custom_lists", this.customLists);
@@ -2827,7 +2563,7 @@ Object.assign(app, {
       if (wasActive) return;
     }
     if (!this.customLists || this.customLists.length === 0) {
-      this.toggleBookmark(item, btnEl);
+      this.toggleBookmark(item);
       return;
     }
     this.openAddToListPopover(item, btnEl);
@@ -2847,7 +2583,7 @@ Object.assign(app, {
     if (parentRow) parentRow.dataset.userInteracting = "1";
     this.activePopoverShowId = String(item.id);
     this.activePopoverOpenTime = Date.now();
-    this.renderAddToListPopover(item, btnEl);
+    this.renderAddToListPopover(item);
     pop.style.display = "block";
     const r = btnEl.getBoundingClientRect();
     const popW = pop.offsetWidth || 195;
@@ -2907,7 +2643,7 @@ Object.assign(app, {
       }
     }
   },
-  renderAddToListPopover: function (item, btnEl) {
+  renderAddToListPopover: function (item) {
     const pop = this.$g("add-to-list-popover");
     if (!pop) return;
     const idStr = String(item.id);
@@ -2934,7 +2670,11 @@ Object.assign(app, {
       const inCustom = Boolean(
         cl.items && Array.from(eqIds).some((eid) => cl.items[eid]),
       );
-      rowsHtml += makeRow(cl.id, cl.name || "", inCustom ? checkSvg : "");
+      rowsHtml += makeRow(
+        cl.id,
+        this.escListHtml(cl.name || ""),
+        inCustom ? checkSvg : "",
+      );
     });
     pop.innerHTML =
       '<div class="popover-header" onclick="app.closeAddToListPopover()" title="Close">Add to List</div><div class="popover-list">' +
@@ -2996,13 +2736,39 @@ Object.assign(app, {
     this.$storeSet("sh_recent_searches", list);
     this.renderRecentSearches();
   },
-  applyRecentSearch: function (text) {
+  _setSearchInput: function (text) {
     const inp = this.$g("search-input");
-    inp.value = text;
+    if (inp) inp.value = text;
     this.toggleClearBtn("search-input", "main-clear-btn");
     this.updateSearchFilterBar();
-    this.saveRecentSearch(text);
+  },
+  _applySearchQuery: function (text, saveRecent = false) {
+    this._setSearchInput(text);
+    if (saveRecent) this.saveRecentSearch(text);
+    this.$display(["search-suggestion"], "none");
+    this.$clear(["search-suggestion"]);
     this.executeSearch(text);
+  },
+  _syncSearchFilterBtns: function (type) {
+    document
+      .querySelectorAll(".search-filter-btn")
+      .forEach((b) => b.classList.remove("active"));
+    const activeBtn = this.$g("sfb-" + (type || "all"));
+    if (activeBtn) activeBtn.classList.add("active");
+  },
+  _clearShortSearch: function (clearSugg = true) {
+    this.searchReqId = (this.searchReqId || 0) + 1;
+    this.lastSearchQuery = null;
+    this.lastSearchFullResults = null;
+    this.$clear(
+      clearSugg ? ["search-grid", "search-suggestion"] : ["search-grid"],
+    );
+    if (clearSugg)
+      this.$display(["search-suggestion", "search-year-sort-wrap"], "none");
+    this.renderRecentSearches();
+  },
+  applyRecentSearch: function (text) {
+    this._applySearchQuery(text, true);
   },
   renderRecentSearches: function () {
     const container = this.$g("search-recents");
@@ -3019,34 +2785,30 @@ Object.assign(app, {
     }
     container.style.display = "flex";
     container.innerHTML = list
-      .map(
-        (item, idx) => `
-<div class="search-recent-item">
-<button class="recent-del-btn" onclick="event.stopPropagation();app.removeRecentSearch(${idx})">&times;</button>
-<span class="recent-text" onclick="app.applyRecentSearch('${item.replace(/'/g, "\\'")}')">${item}</span>
-</div>
-`,
-      )
+      .map((item, idx) => {
+        const safeItem = this.escListHtml(
+          item.replace(/\\/g, "\\\\").replace(/'/g, "\\'"),
+        );
+        return (
+          '<div class="search-recent-item"><button class="recent-del-btn" onclick="event.stopPropagation();app.removeRecentSearch(' +
+          idx +
+          ')">&times;</button><span class="recent-text" onclick="app.applyRecentSearch(\'' +
+          safeItem +
+          "')\">" +
+          this.escListHtml(item) +
+          "</span></div>"
+        );
+      })
       .join("");
   },
   resetSearchInput: function (keepSimilar = false) {
-    const inp = this.$g("search-input");
-    if (inp) inp.value = "";
-    this.toggleClearBtn("search-input", "main-clear-btn");
-    this.updateSearchFilterBar();
+    this._setSearchInput("");
     this.searchFilter = "all";
-    document
-      .querySelectorAll(".search-filter-btn")
-      .forEach((b) => b.classList.remove("active"));
-    const sfbAll = this.$g("sfb-all");
-    if (sfbAll) sfbAll.classList.add("active");
+    this._syncSearchFilterBtns("all");
     const g = this.$g("search-grid");
     if (g && !keepSimilar) g.innerHTML = "";
-    const s = this.$g("search-suggestion");
-    if (s) {
-      s.style.display = "none";
-      s.innerHTML = "";
-    }
+    this.$display(["search-suggestion"], "none");
+    this.$clear(["search-suggestion"]);
     if (!keepSimilar) {
       this.lastSearchQuery = null;
       this.lastSearchFullResults = null;
@@ -3060,29 +2822,23 @@ Object.assign(app, {
   searchFilter: "all",
   setSearchFilter: function (type) {
     this.searchFilter = type;
-    document
-      .querySelectorAll(".search-filter-btn")
-      .forEach((b) => b.classList.remove("active"));
-    const activeBtn = this.$g(`sfb-${type}`);
-    if (activeBtn) activeBtn.classList.add("active");
-    const query = this.$g("search-input")?.value.trim();
-    if (this.lastSearchQuery === query && this.lastSearchFullResults) {
-      this.renderCurrentSearchResults(query);
-      return;
-    }
-    if (query && query.length >= 2) this.executeSearch(query);
+    this._syncSearchFilterBtns(type);
+    this._rerunCurrentSearch();
   },
   triggerSearch: function () {
     clearTimeout(this.searchDebounceTimer);
     const query = this.$g("search-input").value.trim();
     this.updateSearchFilterBar();
     if (query.length < 2) {
-      this.searchReqId = (this.searchReqId || 0) + 1;
-      this.lastSearchQuery = null;
-      this.lastSearchFullResults = null;
-      const grid = this.$g("search-grid");
-      if (grid) grid.innerHTML = "";
-      this.renderRecentSearches();
+      this._clearShortSearch(false);
+      return;
+    }
+    if (
+      this.lastSearchQuery &&
+      this.lastSearchQuery.toLowerCase() === query.toLowerCase() &&
+      this.lastSearchFullResults &&
+      !this.$g("search-grid")?.querySelector(".dots-loader")
+    ) {
       return;
     }
     this.saveRecentSearch(query);
@@ -3091,21 +2847,14 @@ Object.assign(app, {
   async executeSearch(query) {
     clearTimeout(this.searchDebounceTimer);
     const currentReqId = ++this.searchReqId || (this.searchReqId = 1);
-    if (this.similarSearch) {
-      this.similarSearch = null;
-      const wrapEl = this.$g("similar-search-badge-wrap");
-      if (wrapEl) wrapEl.style.display = "none";
-    }
-    const recentsEl = this.$g("search-recents");
-    if (recentsEl) {
-      recentsEl.innerHTML = "";
-      recentsEl.style.display = "none";
-    }
+    if (this.similarSearch) this.similarSearch = null;
+    this.$display(
+      ["similar-search-badge-wrap", "search-recents", "search-suggestion"],
+      "none",
+    );
+    this.$clear(["search-recents", "search-suggestion"]);
     const grid = this.$g("search-grid");
     if (grid) grid.innerHTML = DOTS_HTML;
-    const box = this.$g("search-suggestion");
-    box.style.display = "none";
-    box.innerHTML = "";
     const qTrim = (query || "").trim();
     const isImdbQuery = /^tt\d+$/i.test(qTrim);
     let results = [];
@@ -3117,31 +2866,20 @@ Object.assign(app, {
       const findRes = await this.api(`/find/${qTrim}`, {
         external_source: "imdb_id",
       });
-      const mList = (findRes.movie_results || []).map((i) => ({
-        ...i,
-        media_type: "movie",
-      }));
-      const tList = (findRes.tv_results || []).map((i) => ({
-        ...i,
-        media_type: "tv",
-      }));
-      results = [...mList, ...tList].filter((i) => i.poster_path);
+      results = [
+        ...(findRes.movie_results || []).map((i) => ({
+          ...i,
+          media_type: "movie",
+        })),
+        ...(findRes.tv_results || []).map((i) => ({ ...i, media_type: "tv" })),
+      ].filter((i) => i.poster_path);
     }
     if (results.length === 0 && !isImdbQuery) {
-      let dataList = [];
-      let personData = null;
       const [multiData, mData, tData] = await Promise.all([
-        this.api("/search/multi", {
-          query: query,
-        }),
-        this.api("/search/movie", {
-          query: query,
-        }),
-        this.api("/search/tv", {
-          query: query,
-        }),
+        this.api("/search/multi", { query }),
+        this.api("/search/movie", { query }),
+        this.api("/search/tv", { query }),
       ]);
-      personData = multiData;
       const merged = [];
       const seenKey = new Set();
       [
@@ -3161,29 +2899,24 @@ Object.assign(app, {
           }
         });
       });
-      dataList = merged;
-      const rawMatches = dataList.filter(
-        (i) =>
-          (i.media_type === "movie" || i.media_type === "tv") && i.poster_path,
-      );
-      rawMatches.forEach((r) => {
+      merged.forEach((r) => {
         if (!r._norm) r._norm = this.normTitle(r.title || r.name);
         if (!r._year) r._year = this.getItemYear(r);
       });
-      const filteredMatches = rawMatches.filter((i) => {
-        if (i.media_type === "movie") {
-          const isDupTv = rawMatches.some(
+      results = merged.filter((i) => {
+        if (
+          i.media_type === "movie" &&
+          merged.some(
             (r) =>
               r.media_type === "tv" &&
               r._norm === i._norm &&
               r._year === i._year,
-          );
-          if (isDupTv) return false;
-        }
-        return true;
+          )
+        )
+          return false;
+        return !this.isBlocked(i, i.media_type);
       });
-      results = filteredMatches.filter((i) => !this.isBlocked(i, i.media_type));
-      const person = ((personData && personData.results) || []).find(
+      const person = (multiData?.results || []).find(
         (i) => i.media_type === "person",
       );
       if (person) {
@@ -3221,39 +2954,30 @@ Object.assign(app, {
             if (r.original_name)
               existingTitles.add(this.normTitle(r.original_name));
           });
+          const normTitles = (tObj) =>
+            [tObj?.english, tObj?.romaji, tObj?.userPreferred]
+              .map((s) => this.normTitle(s))
+              .filter(Boolean);
           aniList.forEach((m) => {
-            if (m.isAdult || (m.genres && m.genres.includes("Hentai"))) return;
-            if (this.isUnreleasedAniMedia(m)) return;
-            const tEng = this.normTitle(m.title?.english);
-            const tRom = this.normTitle(m.title?.romaji);
-            const tUser = this.normTitle(m.title?.userPreferred);
-            const rawTitles = [
-              m.title?.english,
-              m.title?.romaji,
-              m.title?.userPreferred,
-            ].filter(Boolean);
-            const matchedTmdb = results.find((r) => {
-              const rT = this.normTitle(r.title || r.name);
-              const rOt = this.normTitle(r.original_title);
-              const rOn = this.normTitle(r.original_name);
-              return (
-                (tEng && (rT === tEng || rOt === tEng || rOn === tEng)) ||
-                (tRom && (rT === tRom || rOt === tRom || rOn === tRom)) ||
-                (tUser && (rT === tUser || rOt === tUser || rOn === tUser))
-              );
-            });
+            if (
+              m.isAdult ||
+              (m.genres && m.genres.includes("Hentai")) ||
+              this.isUnreleasedAniMedia(m)
+            )
+              return;
+            const mNorms = normTitles(m.title);
+            const matchedTmdb = results.find((r) =>
+              [r.title || r.name, r.original_title, r.original_name]
+                .map((s) => this.normTitle(s))
+                .filter(Boolean)
+                .some((rt) => mNorms.includes(rt)),
+            );
             if (matchedTmdb) {
               if (!matchedTmdb.genres || matchedTmdb.genres.length === 0)
                 matchedTmdb.genres = m.genres || [];
               return;
             }
-            if (
-              (tEng && existingTitles.has(tEng)) ||
-              (tRom && existingTitles.has(tRom)) ||
-              (tUser && existingTitles.has(tUser))
-            ) {
-              return;
-            }
+            if (mNorms.some((mt) => existingTitles.has(mt))) return;
             if (["TV", "TV_SHORT"].includes(m.format)) {
               if (
                 m.relations?.edges?.some(
@@ -3273,35 +2997,39 @@ Object.assign(app, {
               )
                 return;
               if (
-                [tEng, tRom, tUser]
-                  .filter(Boolean)
-                  .some((tn) =>
-                    Array.from(existingTitles).some(
-                      (et) => et.length >= 4 && tn.startsWith(et),
-                    ),
-                  )
+                mNorms.some((tn) =>
+                  Array.from(existingTitles).some(
+                    (et) => et.length >= 4 && tn.startsWith(et),
+                  ),
+                )
               )
                 return;
-              const isSeasonContinuation = rawTitles.some((rt) => {
-                if (!this.isAnimeSeasonSequel(rt)) return false;
-                const base = this.normTitle(this.getAnimeBaseTitle(rt));
-                return base && existingTitles.has(base);
-              });
-              if (isSeasonContinuation) return;
-              if (m.relations?.edges) {
-                const hasExistingPrequel = m.relations.edges.some((e) => {
-                  if (e.relationType !== "PREQUEL" || !e.node) return false;
-                  const pEng = this.normTitle(e.node.title?.english);
-                  const pRom = this.normTitle(e.node.title?.romaji);
-                  const pUser = this.normTitle(e.node.title?.userPreferred);
-                  return (
-                    (pEng && existingTitles.has(pEng)) ||
-                    (pRom && existingTitles.has(pRom)) ||
-                    (pUser && existingTitles.has(pUser))
-                  );
-                });
-                if (hasExistingPrequel) return;
-              }
+              const rawTitles = [
+                m.title?.english,
+                m.title?.romaji,
+                m.title?.userPreferred,
+              ].filter(Boolean);
+              if (
+                rawTitles.some(
+                  (rt) =>
+                    this.isAnimeSeasonSequel(rt) &&
+                    existingTitles.has(
+                      this.normTitle(this.getAnimeBaseTitle(rt)),
+                    ),
+                )
+              )
+                return;
+              if (
+                m.relations?.edges?.some(
+                  (e) =>
+                    e.relationType === "PREQUEL" &&
+                    e.node &&
+                    normTitles(e.node.title).some((pt) =>
+                      existingTitles.has(pt),
+                    ),
+                )
+              )
+                return;
             }
             const aItem = this.toAniCard(m, m.format === "MOVIE");
             if (aItem && !this.isBlocked(aItem, aItem.media_type)) {
@@ -3330,8 +3058,7 @@ Object.assign(app, {
         aniPromise
           .then((aniRes) => {
             if (currentReqId !== this.searchReqId) return;
-            const added = mergeAniResults(aniRes);
-            if (added > 0) {
+            if (mergeAniResults(aniRes) > 0) {
               this.lastSearchFullResults = [...results];
               this.renderCurrentSearchResults(query);
             }
@@ -3345,8 +3072,7 @@ Object.assign(app, {
     }
     this.lastSearchQuery = query;
     this.lastSearchFullResults = [...results];
-    if (currentReqId !== this.searchReqId) return;
-    const hasCards = this.renderCurrentSearchResults(query);
+    this.renderCurrentSearchResults(query);
     this.checkSearchSuggestion(query);
   },
   renderCurrentSearchResults: function (query) {
@@ -3380,12 +3106,12 @@ Object.assign(app, {
   checkSearchSuggestion: async function (query) {
     const box = this.$g("search-suggestion");
     if (!box) return;
-    const qTrim = (query || "").trim();
-    if (!qTrim || qTrim.length < 2) {
+    const hideBox = () => {
       box.style.display = "none";
       box.innerHTML = "";
-      return;
-    }
+    };
+    const qTrim = (query || "").trim();
+    if (!qTrim || qTrim.length < 2) return hideBox();
     const cleanStr = (s) => this.normTitle(s);
     const cleanWords = (s) =>
       (s || "")
@@ -3396,11 +3122,7 @@ Object.assign(app, {
         .split(/\s+/)
         .filter((w) => w.length >= 2);
     const qClean = cleanStr(qTrim);
-    if (!qClean) {
-      box.style.display = "none";
-      box.innerHTML = "";
-      return;
-    }
+    if (!qClean) return hideBox();
     const qWords = cleanWords(qTrim);
     const visibleCardEls = Array.from(
       document.querySelectorAll("#search-grid .poster-card"),
@@ -3417,11 +3139,15 @@ Object.assign(app, {
       });
       (this.lastSearchFullResults || []).forEach((item) => {
         if (item && item.id && visibleIds.has(String(item.id))) {
-          if (item.title) visibleTitles.push(item.title);
-          if (item.name) visibleTitles.push(item.name);
-          if (item.original_title) visibleTitles.push(item.original_title);
-          if (item.original_name) visibleTitles.push(item.original_name);
-          if (item.romaji) visibleTitles.push(item.romaji);
+          [
+            item.title,
+            item.name,
+            item.original_title,
+            item.original_name,
+            item.romaji,
+          ]
+            .filter(Boolean)
+            .forEach((t) => visibleTitles.push(t));
         }
       });
       const cleanTitles = visibleTitles.map(cleanStr).filter(Boolean);
@@ -3442,59 +3168,41 @@ Object.assign(app, {
           (qw) =>
             allTitleWords.has(qw) || cleanTitles.some((ct) => ct.includes(qw)),
         );
-      const isRealMatch =
+      if (
         hasExactTitle ||
         hasSubstrTitle ||
-        (allWordsMatch && (visibleCardCount > 1 || qWords.length > 1));
-      if (isRealMatch) {
-        box.style.display = "none";
-        box.innerHTML = "";
-        return;
-      }
+        (allWordsMatch && (visibleCardCount > 1 || qWords.length > 1))
+      )
+        return hideBox();
     }
     try {
       const cleanSugg = (s) => (s || "").replace(/\s*\([^)]*\)/g, "").trim();
+      const pick = (arr) =>
+        Array.isArray(arr)
+          ? arr.map(cleanSugg).find((x) => x && cleanStr(x) !== qClean) || null
+          : null;
       let candidate = null;
-      const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(qTrim)}&utf8=&format=json&origin=*`;
-      const res = await fetch(wikiUrl);
+      const res = await fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(qTrim)}&utf8=&format=json&origin=*`,
+      );
       if (res.ok) {
         const data = await res.json();
-        candidate = cleanSugg(data?.query?.searchinfo?.suggestion);
-        if (!candidate && data?.query?.search && data.query.search.length > 0) {
-          const topItem =
-            data.query.search.find(
-              (s) => cleanStr(cleanSugg(s.title)) !== qClean,
-            ) || data.query.search[0];
-          if (topItem && topItem.title) {
-            const t = cleanSugg(topItem.title);
-            if (cleanStr(t) !== qClean) candidate = t;
-          }
-        }
+        candidate =
+          cleanSugg(data?.query?.searchinfo?.suggestion) ||
+          pick((data?.query?.search || []).map((s) => s.title));
       }
       if (!candidate) {
-        const openUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(qTrim)}&limit=3&namespace=0&format=json&origin=*`;
-        const openRes = await fetch(openUrl);
-        if (openRes.ok) {
-          const openData = await openRes.json();
-          if (Array.isArray(openData?.[1])) {
-            const match = openData[1]
-              .map(cleanSugg)
-              .find((x) => x && cleanStr(x) !== qClean);
-            if (match) candidate = match;
-          }
-        }
+        const openRes = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(qTrim)}&limit=3&namespace=0&format=json&origin=*`,
+        );
+        if (openRes.ok) candidate = pick((await openRes.json())?.[1]);
       }
       if (!candidate && visibleCardCount === 0) {
         try {
           const dmRes = await fetch(
             `https://api.datamuse.com/sug?s=${encodeURIComponent(qTrim)}`,
           ).then((r) => r.json());
-          if (Array.isArray(dmRes)) {
-            const dmMatch = dmRes
-              .map((x) => cleanSugg(x.word))
-              .find((w) => w && cleanStr(w) !== qClean);
-            if (dmMatch) candidate = dmMatch;
-          }
+          candidate = pick((dmRes || []).map((x) => x.word));
         } catch (e) {}
       }
       if (candidate) {
@@ -3503,28 +3211,19 @@ Object.assign(app, {
         if (candClean && candClean !== qClean) {
           box.innerHTML =
             'Did you mean: <span id="sugg-val" style="color:#ffffff;font-weight:bold;text-decoration:underline;cursor:pointer;">' +
-            candidate +
+            this.escListHtml(candidate) +
             "</span>?";
           box.style.display = "block";
           const suggEl = this.$g("sugg-val");
-          if (suggEl) {
-            suggEl.onclick = () => app.applySuggestion(candidate);
-          }
+          if (suggEl) suggEl.onclick = () => app.applySuggestion(candidate);
           return;
         }
       }
     } catch (e) {}
-    box.style.display = "none";
-    box.innerHTML = "";
+    hideBox();
   },
   applySuggestion: function (text) {
-    const inp = this.$g("search-input");
-    inp.value = text;
-    this.toggleClearBtn("search-input", "main-clear-btn");
-    this.updateSearchFilterBar();
-    this.$g("search-suggestion").style.display = "none";
-    this.$g("search-suggestion").innerHTML = "";
-    this.executeSearch(text);
+    this._applySearchQuery(text, false);
   },
   syncHistoryUrl: function (state, title, url, pushState, replaceState) {
     if (title) document.title = title;
@@ -3537,15 +3236,8 @@ Object.assign(app, {
     const goBtn = document.querySelector("#view-search .btn-search-go");
     if (goBtn) goBtn.style.display = "";
     if (this.lastSearchQuery && this.lastSearchFullResults) {
-      if (inp && this.lastSearchQuery) inp.value = this.lastSearchQuery;
-      if (this.$g("main-clear-btn"))
-        this.toggleClearBtn("search-input", "main-clear-btn");
-      this.updateSearchFilterBar();
-      document
-        .querySelectorAll(".search-filter-btn")
-        .forEach((b) => b.classList.remove("active"));
-      const sfbActive = this.$g(`sfb-${this.searchFilter || "all"}`);
-      if (sfbActive) sfbActive.classList.add("active");
+      this._setSearchInput(this.lastSearchQuery);
+      this._syncSearchFilterBtns(this.searchFilter);
       const syWrap = this.$g("search-year-sort-wrap");
       if (syWrap)
         syWrap.style.display =
@@ -3560,10 +3252,7 @@ Object.assign(app, {
     } else if (inp && inp.value.trim().length >= 2) {
       this.executeSearch(inp.value.trim());
     } else {
-      if (inp) inp.value = "";
-      if (this.$g("main-clear-btn"))
-        this.toggleClearBtn("search-input", "main-clear-btn");
-      this.updateSearchFilterBar();
+      this._setSearchInput("");
       this.resetSearchYearSort();
       const grid = this.$g("search-grid");
       if (grid) grid.innerHTML = "";
@@ -3578,22 +3267,11 @@ Object.assign(app, {
       this.toggleClearBtn("search-input", "main-clear-btn");
       this.updateSearchFilterBar();
       if (query.length < 2) {
-        this.searchReqId = (this.searchReqId || 0) + 1;
-        this.lastSearchQuery = null;
-        this.lastSearchFullResults = null;
-        this.$g("search-grid").innerHTML = "";
-        this.$g("search-suggestion").style.display = "none";
-        this.$g("search-suggestion").innerHTML = "";
-        const syWrap = this.$g("search-year-sort-wrap");
-        if (syWrap) syWrap.style.display = "none";
-        this.renderRecentSearches();
+        this._clearShortSearch(true);
         return;
       }
-      const recentsEl = this.$g("search-recents");
-      if (recentsEl) {
-        recentsEl.innerHTML = "";
-        recentsEl.style.display = "none";
-      }
+      this.$clear(["search-recents"]);
+      this.$display(["search-recents"], "none");
       const grid = this.$g("search-grid");
       if (grid) grid.innerHTML = DOTS_HTML;
       this.searchDebounceTimer = setTimeout(
@@ -3615,32 +3293,29 @@ Object.assign(app, {
   },
   toggleCollapse: function (side) {
     const bar = this.$g("w-controls-bar");
-    const lBtn = this.$g("w-col-left-btn");
-    const rBtn = this.$g("w-col-right-btn");
-    const uBtn = this.$g("w-col-up-btn");
-    const dBtn = this.$g("w-col-down-btn");
     const epPanel = this.$g("w-ep-panel");
     const srvPanel = this.$g("w-server-panel");
     if (epPanel) epPanel.classList.remove("active");
     if (srvPanel) srvPanel.classList.remove("active");
     const cur = "collapsed-" + side;
-    if (bar.classList.contains(cur)) {
-      bar.classList.remove(cur);
-      this.resetCollapseBtns();
-    } else {
-      bar.classList.remove(
-        "collapsed-left",
-        "collapsed-right",
-        "collapsed-up",
-        "collapsed-down",
-      );
-      this.resetCollapseBtns();
+    const wasCollapsed = bar.classList.contains(cur);
+    bar.classList.remove(
+      "collapsed-left",
+      "collapsed-right",
+      "collapsed-up",
+      "collapsed-down",
+    );
+    this.resetCollapseBtns();
+    const sideCfg = {
+      left: ["w-col-left-btn", "m19 12-12 9V3z"],
+      right: ["w-col-right-btn", "m5 12 12-9v18z"],
+      up: ["w-col-up-btn", "m12 19 9-12H3z"],
+      down: ["w-col-down-btn", "m12 5 9 12H3z"],
+    };
+    if (!wasCollapsed && sideCfg[side]) {
       bar.classList.add(cur);
-      if (side === "left") lBtn.innerHTML = TRI_ARROW_SVG("m19 12-12 9V3z");
-      else if (side === "right")
-        rBtn.innerHTML = TRI_ARROW_SVG("m5 12 12-9v18z");
-      else if (side === "up") uBtn.innerHTML = TRI_ARROW_SVG("m12 19 9-12H3z");
-      else if (side === "down") dBtn.innerHTML = TRI_ARROW_SVG("m12 5 9 12H3z");
+      const btn = this.$g(sideCfg[side][0]);
+      if (btn) btn.innerHTML = TRI_ARROW_SVG(sideCfg[side][1]);
     }
   },
   toggleWatchMenu: function (target, e) {
@@ -3679,76 +3354,82 @@ Object.assign(app, {
     this.updateIframeSrc();
   },
   async watchChangeSeason(val) {
-    if (String(val).startsWith("hyb_")) {
-      const hS = parseInt(String(val).replace("hyb_", ""), 10) || 1;
-      const curWatchId = String(this.watchState?.id || "");
-      const animeInfo = this.getShowAnimeInfo(curWatchId, 1);
-      const validWatchSeasons = (this.currentShow?.seasons || []).filter((s) =>
-        this.isSeasonAired(s),
+    const sVal = String(val);
+    const isHyb = sVal.startsWith("hyb_"),
+      isVirt = sVal.startsWith("virt_");
+    if (isHyb || isVirt) {
+      const tS = parseInt(sVal.slice(isHyb ? 4 : 5), 10) || 1;
+      const animeInfo = this.getShowAnimeInfo(
+        String(this.watchState?.id || ""),
+        1,
       );
-      const hybridList =
-        animeInfo?.hybridSeasonList ||
-        (validWatchSeasons.length > 1 && animeInfo?.sequelChain
-          ? this.buildHybridSeasonList(
-              validWatchSeasons,
-              animeInfo.sequelChain,
-              this.currentShow,
-            )
-          : null);
-      const targetH = hybridList
-        ? hybridList.find((h) => h.season_number === hS)
-        : null;
-      if (targetH) {
-        this.showSeasons[this.watchState.id] = hS;
-        this.$storeSet("showSeasons", this.showSeasons);
-        const targetTmdbS =
-          targetH._tmdbSeason !== undefined ? targetH._tmdbSeason : 1;
-        let targetEp = targetH._epStart || 1;
-        if (targetH._isSpecialGroup) {
-          const s0Data = await this.fetchSeasonEpisodes(this.watchState.id, 0);
-          const specEps = this.resolveSpecialGroupEps(
-            s0Data?.episodes || [],
-            targetH._specialEntries,
-            targetH.season_number,
+      if (isHyb) {
+        const validWatchSeasons = (this.currentShow?.seasons || []).filter(
+          (s) => this.isSeasonAired(s),
+        );
+        const hybridList =
+          animeInfo?.hybridSeasonList ||
+          (validWatchSeasons.length > 1 && animeInfo?.sequelChain
+            ? this.buildHybridSeasonList(
+                validWatchSeasons,
+                animeInfo.sequelChain,
+                this.currentShow,
+              )
+            : null);
+        const targetH = hybridList
+          ? hybridList.find((h) => h.season_number === tS)
+          : null;
+        if (targetH) {
+          this.showSeasons[this.watchState.id] = tS;
+          this.$storeSet("showSeasons", this.showSeasons);
+          const targetTmdbS =
+            targetH._tmdbSeason !== undefined ? targetH._tmdbSeason : 1;
+          let targetEp = targetH._epStart || 1;
+          if (targetH._isSpecialGroup) {
+            const s0Data = await this.fetchSeasonEpisodes(
+              this.watchState.id,
+              0,
+            );
+            const specEps = this.resolveSpecialGroupEps(
+              s0Data?.episodes || [],
+              targetH._specialEntries,
+              targetH.season_number,
+            );
+            if (specEps.length > 0) targetEp = specEps[0].episode_number;
+          }
+          this.openWatch(
+            this.watchState.id,
+            this.watchState.type,
+            targetTmdbS,
+            targetEp,
+            true,
+            false,
+            tS,
           );
-          if (specEps.length > 0) targetEp = specEps[0].episode_number;
+          return;
         }
+      } else {
+        let rawEp = 1;
+        if (animeInfo?.sequelChain) {
+          let off = 0;
+          for (const entry of animeInfo.sequelChain) {
+            if ((entry.season || 1) === tS) {
+              rawEp = off + 1;
+              break;
+            }
+            off += entry.episodes || 0;
+          }
+        }
+        this.showSeasons[this.watchState.id] = tS;
+        this.$storeSet("showSeasons", this.showSeasons);
         this.openWatch(
           this.watchState.id,
           this.watchState.type,
-          targetTmdbS,
-          targetEp,
-          true,
-          false,
-          hS,
+          this.watchState.season || 1,
+          rawEp,
         );
         return;
       }
-    }
-    if (String(val).startsWith("virt_")) {
-      const vS = parseInt(String(val).replace("virt_", ""), 10) || 1;
-      const curWatchId = String(this.watchState?.id || "");
-      const animeInfo = this.getShowAnimeInfo(curWatchId, 1);
-      let rawEp = 1;
-      if (animeInfo?.sequelChain) {
-        let off = 0;
-        for (const entry of animeInfo.sequelChain) {
-          if ((entry.season || 1) === vS) {
-            rawEp = off + 1;
-            break;
-          }
-          off += entry.episodes || 0;
-        }
-      }
-      this.showSeasons[this.watchState.id] = vS;
-      this.$storeSet("showSeasons", this.showSeasons);
-      this.openWatch(
-        this.watchState.id,
-        this.watchState.type,
-        this.watchState.season || 1,
-        rawEp,
-      );
-      return;
     }
     const sNum = parseInt(val, 10) || 1;
     const sData = await this.fetchSeasonEpisodes(this.watchState.id, sNum);
@@ -3792,6 +3473,95 @@ Object.assign(app, {
   },
   lastPort: null,
   minNavIdleTimer: null,
+  watchNavIdleTimer: null,
+  watchNavCollapseTimer: null,
+  isWatchNavTopBottom: function (nav = null) {
+    const el = nav || document.querySelector(".glass-nav");
+    if (!el) return false;
+    if (
+      el.classList.contains("pos-mid-left") ||
+      el.classList.contains("pos-mid-right")
+    )
+      return false;
+    return Array.from(el.classList).some(
+      (c) => c.startsWith("pos-top-") || c.startsWith("pos-bottom-"),
+    );
+  },
+  clearWatchNavTimers: function () {
+    if (this.watchNavIdleTimer) {
+      clearTimeout(this.watchNavIdleTimer);
+      this.watchNavIdleTimer = null;
+    }
+    if (this.watchNavCollapseTimer) {
+      clearTimeout(this.watchNavCollapseTimer);
+      this.watchNavCollapseTimer = null;
+    }
+  },
+  resetWatchNavTimer: function () {
+    const nav = document.querySelector(".glass-nav");
+    if (!nav) return;
+    this.clearWatchNavTimers();
+    const inWatch = () =>
+      this.currentView === "watch" ||
+      Boolean(this.$g("view-watch")?.classList.contains("active"));
+    if (!inWatch() || !this.isWatchNavTopBottom(nav)) {
+      nav.classList.remove("watch-nav-idle");
+      return;
+    }
+    nav.classList.remove("watch-nav-idle");
+    this.watchNavIdleTimer = setTimeout(() => {
+      if (
+        !inWatch() ||
+        !this.isWatchNavTopBottom(nav) ||
+        nav.classList.contains("is-dragging")
+      )
+        return;
+      nav.classList.add("watch-nav-idle");
+      if (!nav.classList.contains("watch-nav-min")) {
+        this.watchNavCollapseTimer = setTimeout(() => {
+          if (
+            nav.classList.contains("watch-nav-idle") &&
+            inWatch() &&
+            this.isWatchNavTopBottom(nav)
+          ) {
+            nav.classList.add("watch-nav-min");
+          }
+        }, 320);
+      }
+    }, 1800);
+  },
+  syncWatchNavMode: function (isWatch = null) {
+    const nav = document.querySelector(".glass-nav");
+    if (!nav) return;
+    const inWatch =
+      isWatch !== null ? Boolean(isWatch) : this.currentView === "watch";
+    this.clearWatchNavTimers();
+    if (!inWatch || !this.isWatchNavTopBottom(nav)) {
+      nav.classList.remove("watch-nav-min", "watch-nav-idle");
+      return;
+    }
+    nav.classList.add("watch-nav-min");
+    this.resetWatchNavTimer();
+  },
+  toggleWatchNavExpand: function () {
+    const nav = document.querySelector(".glass-nav");
+    if (!nav || this.currentView !== "watch" || !this.isWatchNavTopBottom(nav))
+      return;
+    nav.classList.toggle("watch-nav-min");
+    this.resetWatchNavTimer();
+  },
+  setupWatchNavIdle: function () {
+    if (this._watchNavIdleBound) return;
+    this._watchNavIdleBound = true;
+    const wake = () => {
+      if (this.currentView !== "watch") return;
+      if (!this.isWatchNavTopBottom()) return;
+      this.resetWatchNavTimer();
+    };
+    ["mousemove", "touchstart", "pointerdown", "keydown"].forEach((ev) => {
+      document.addEventListener(ev, wake, { passive: true });
+    });
+  },
   resetMinNavTimer: function () {
     const nav = document.querySelector(".glass-nav");
     if (!nav) return;
@@ -3856,6 +3626,7 @@ Object.assign(app, {
         posId,
       );
     }
+    if (typeof this.syncWatchNavMode === "function") this.syncWatchNavMode();
   },
   restoreNav: function () {
     const nav = document.querySelector(".glass-nav");
@@ -3879,175 +3650,463 @@ Object.assign(app, {
     this.setNavPosition(target, true, "slide");
   },
   renderFilterBars: function () {
-    const mBox = (
-      k,
-      fk,
-      ph,
-      fn,
-      hide = false,
-      pfx = "filter-",
-      sc = "explore",
-      ro = false,
-    ) =>
-      `<div class="comp-net-wrap" id="${pfx}${fk}-wrap"${hide ? ' style="display:none;"' : ""}><div class="filter-multi-box" onclick="app.activateMultiInput('${k}','${sc}')"><div class="filter-tags-wrap" id="${pfx}${fk}-tags"></div><input type="text" class="filter-multi-input" id="${pfx}${fk}-input" placeholder="${ph}"${ro ? " readonly" : ""} autocomplete="off"${ro ? "" : fn ? ` oninput="app.${fn}(this.value,'${sc}')"` : ` oninput="app.searchFilterDropdown('${k}',this.value,'${sc}')"`}></div><div class="comp-net-dropdown" id="${pfx}${fk}-drop"></div></div>`;
+    const sortBtns = (
+      idPfx,
+      cycleFn,
+      wrapCls = "",
+      btnCls = "",
+      activeDesc = false,
+      initLabel = "Order",
+    ) => {
+      const actCls = activeDesc ? " active" : "";
+      const btnActCls = activeDesc ? " has-active-sort" : "";
+      return (
+        '<div class="year-sort-wrap' +
+        wrapCls +
+        '" id="' +
+        idPfx +
+        '-wrap"' +
+        (wrapCls ? "" : ' style="display:none;"') +
+        '><button type="button" class="year-sort-btn' +
+        btnCls +
+        btnActCls +
+        '" id="' +
+        idPfx +
+        '-btn" onclick="app.' +
+        cycleFn +
+        '" title="Order by Release Year"><span class="year-sort-label" id="' +
+        idPfx +
+        '-label">' +
+        initLabel +
+        '</span><span class="year-sort-arrows"><span class="year-sort-half year-sort-desc' +
+        actCls +
+        '" id="' +
+        idPfx +
+        '-desc-btn">' +
+        SORT_DESC_SVG(9, 9) +
+        '</span><span class="year-sort-half year-sort-asc" id="' +
+        idPfx +
+        '-asc-btn">' +
+        SORT_ASC_SVG(9, 9) +
+        "</span></span></button></div>"
+      );
+    };
+    const sBtn = (cls, id, clickJs, icon, lbl, hide = false) =>
+      '<button type="button" class="' +
+      cls +
+      '" id="' +
+      id +
+      '"' +
+      (hide ? ' style="display:none;"' : "") +
+      ' onclick="' +
+      clickJs +
+      '">' +
+      icon +
+      "<span>" +
+      lbl +
+      "</span></button>";
+    const sWrap = (idPfx, closeJs, ph, onInp, onKey) =>
+      '<div class="explore-entity-search-wrap" id="' +
+      idPfx +
+      '-wrap" style="display:none;"><button type="button" id="' +
+      idPfx +
+      '-close" class="explore-entity-search-close" onclick="' +
+      closeJs +
+      '">&times;</button><input type="text" id="' +
+      idPfx +
+      '-input" class="explore-entity-search-input" placeholder="' +
+      ph +
+      '" autocomplete="off" oninput="' +
+      onInp +
+      "\" onkeydown=\"if(event.key==='Enter')" +
+      onKey[0] +
+      ";else if(event.key==='Escape')" +
+      onKey[1] +
+      '"></div>';
     const build = (prefix, scope) => {
-      const isExp = scope === "explore";
-      const isPerson = scope === "person";
-      const isSource = scope === "source";
+      const isExp = scope === "explore",
+        isPerson = scope === "person",
+        isSource = scope === "source";
+      const mBox = (k, fk, ph, fn = "", hide = false, ro = false) => {
+        const hideAttr = hide ? ' style="display:none;"' : "";
+        const roAttr = ro ? " readonly" : "";
+        const onInp = ro
+          ? ""
+          : ' oninput="app.' +
+            (fn
+              ? fn + "(this.value,'" + scope + "')"
+              : "searchFilterDropdown('" +
+                k +
+                "',this.value,'" +
+                scope +
+                "')") +
+            '"';
+        return (
+          '<div class="comp-net-wrap" id="' +
+          prefix +
+          fk +
+          '-wrap"' +
+          hideAttr +
+          '><div class="filter-multi-box" onclick="app.activateMultiInput(\'' +
+          k +
+          "','" +
+          scope +
+          '\')"><div class="filter-tags-wrap" id="' +
+          prefix +
+          fk +
+          '-tags"></div><input type="text" class="filter-multi-input" id="' +
+          prefix +
+          fk +
+          '-input" placeholder="' +
+          ph +
+          '"' +
+          roAttr +
+          ' autocomplete="off"' +
+          onInp +
+          '></div><div class="comp-net-dropdown" id="' +
+          prefix +
+          fk +
+          '-drop"></div></div>'
+        );
+      };
+      const sBox = (idSfx, ph, clickFn, clearFn, val, hide = false) =>
+        '<div class="comp-net-wrap" id="' +
+        prefix +
+        idSfx +
+        '-wrap"' +
+        (hide ? ' style="display:none;"' : "") +
+        '><input type="text" class="filter-select filter-type-select" id="' +
+        prefix +
+        idSfx +
+        '-input" placeholder="' +
+        ph +
+        '" readonly autocomplete="off" onclick="app.' +
+        clickFn +
+        "('" +
+        scope +
+        '\')"><button type="button" class="comp-net-clear-btn" id="' +
+        prefix +
+        idSfx +
+        '-clear" onclick="event.stopPropagation();app.' +
+        clearFn +
+        "('" +
+        scope +
+        '\')">&times;</button><input type="hidden" id="' +
+        prefix +
+        idSfx +
+        '" value="' +
+        val +
+        '"><div class="comp-net-dropdown" id="' +
+        prefix +
+        idSfx +
+        '-drop"></div></div>';
       const typePh = isExp || isPerson || isSource ? "Sort By" : "Type";
-      const defTypeVal = isExp ? "all" : "";
       const cnPh = isExp ? "Studio" : "Studio / Network";
+      const mkToggleBar = (
+        btnId,
+        togFn,
+        sBtnId,
+        sClick,
+        swId,
+        swClose,
+        swPh,
+        swInp,
+        swEnter,
+        swEsc,
+        extraHtml,
+        infoId,
+      ) =>
+        sBtn(
+          "btn-filter-toggle",
+          btnId,
+          togFn,
+          FILTER_BTN_SVG(18, 18),
+          "Filters",
+        ) +
+        sBtn(
+          "btn-explore-search",
+          sBtnId,
+          sClick,
+          EXPLORE_SEARCH_SVG(18, 18),
+          "Search",
+          isExp,
+        ) +
+        sWrap(swId, swClose, swPh, swInp, [swEnter, swEsc]) +
+        extraHtml +
+        '<div class="filter-minimized-info" id="' +
+        infoId +
+        '"></div>';
       let filterControls = "";
       if (isExp) {
-        filterControls =
-          '<button type="button" class="btn-filter-toggle" id="btn-filter-toggle" onclick="app.toggleExploreFilterBar()">' +
-          FILTER_BTN_SVG(18, 18) +
-          '<span>Filters</span></button><button type="button" class="btn-explore-search" id="btn-explore-search" style="display:none;" onclick="app.toggleExploreEntitySearch()">' +
-          EXPLORE_SEARCH_SVG(18, 18) +
-          '<span>Search</span></button><div class="explore-entity-search-wrap" id="explore-entity-search-wrap" style="display:none;"><button type="button" id="explore-entity-search-close" class="explore-entity-search-close" onclick="app.closeExploreEntitySearch()">&times;</button><input type="text" id="explore-entity-search-input" class="explore-entity-search-input" placeholder="Search..." autocomplete="off" oninput="app.onExploreEntitySearchInput(this.value)" onkeydown="if(event.key===\'Enter\')app.triggerExploreEntitySearch();else if(event.key===\'Escape\')app.closeExploreEntitySearch()"></div><button type="button" class="btn-anime" id="btn-explore-anime" onclick="app.toggleAnimeExplore()">' +
-          ANIME_BTN_SVG(18, 18) +
-          '<span>Anime</span></button><button type="button" class="btn-lucky" id="btn-explore-random" onclick="app.toggleExploreRandom()">' +
-          LUCKY_DICE_SVG(18, 18) +
-          '<span>Random</span></button><div class="filter-minimized-info" id="filter-minimized-info"></div>';
+        filterControls = mkToggleBar(
+          "btn-filter-toggle",
+          "app.toggleExploreFilterBar()",
+          "btn-explore-search",
+          "app.toggleExploreEntitySearch()",
+          "explore-entity-search",
+          "app.closeExploreEntitySearch()",
+          "Search...",
+          "app.onExploreEntitySearchInput(this.value)",
+          "app.triggerExploreEntitySearch()",
+          "app.closeExploreEntitySearch()",
+          sBtn(
+            "btn-anime",
+            "btn-explore-anime",
+            "app.toggleAnimeExplore()",
+            ANIME_BTN_SVG(18, 18),
+            "Anime",
+          ) +
+            sBtn(
+              "btn-lucky",
+              "btn-explore-random",
+              "app.toggleExploreRandom()",
+              LUCKY_DICE_SVG(18, 18),
+              "Random",
+            ),
+          "filter-minimized-info",
+        );
       } else if (isPerson || isSource) {
-        const barFn = isPerson
-          ? "togglePersonFilterBar"
-          : "toggleSourceFilterBar";
-        const sortFn = isPerson ? "setPersonYearSort" : "setSourceYearSort";
-        filterControls = `<button type="button" class="btn-filter-toggle" id="btn-${scope}-filter-toggle" onclick="app.${barFn}()">${FILTER_BTN_SVG(18, 18)}<span>Filters</span></button><button type="button" class="btn-explore-search" id="btn-${scope}-search" onclick="app.toggleCatalogSearch('${scope}')">${EXPLORE_SEARCH_SVG(18, 18)}<span>Search</span></button><div class="explore-entity-search-wrap" id="${scope}-search-wrap" style="display:none;"><button type="button" id="${scope}-search-close" class="explore-entity-search-close" onclick="app.closeCatalogSearch('${scope}')">&times;</button><input type="text" id="${scope}-search-input" class="explore-entity-search-input" placeholder="Search titles..." autocomplete="off" oninput="app.onCatalogSearchInput('${scope}',this.value)" onkeydown="if(event.key==='Enter')app.triggerCatalogSearch('${scope}');else if(event.key==='Escape')app.closeCatalogSearch('${scope}')"></div><div class="year-sort-wrap catalog-year-sort-wrap" id="${scope}-year-sort-wrap"><div class="year-sort-btn catalog-year-sort-btn" id="${scope}-year-sort-btn"><button type="button" class="year-sort-half year-sort-desc active" id="${scope}-year-sort-desc-btn" onclick="app.${sortFn}('desc')" title="Newest Year First">${SORT_DESC_SVG(10, 10)}</button><button type="button" class="year-sort-half year-sort-asc" id="${scope}-year-sort-asc-btn" onclick="app.${sortFn}('asc')" title="Oldest Year First">${SORT_ASC_SVG(10, 10)}</button></div></div><div class="filter-minimized-info" id="${scope}-filter-minimized-info"></div>`;
+        filterControls = mkToggleBar(
+          "btn-" + scope + "-filter-toggle",
+          "app." +
+            (isPerson ? "togglePersonFilterBar" : "toggleSourceFilterBar") +
+            "()",
+          "btn-" + scope + "-search",
+          "app.toggleCatalogSearch('" + scope + "')",
+          scope + "-search",
+          "app.closeCatalogSearch('" + scope + "')",
+          "Search titles...",
+          "app.onCatalogSearchInput('" + scope + "',this.value)",
+          "app.triggerCatalogSearch('" + scope + "')",
+          "app.closeCatalogSearch('" + scope + "')",
+          sortBtns(
+            scope + "-year-sort",
+            isPerson ? "cyclePersonYearSort()" : "cycleSourceYearSort()",
+            " catalog-year-sort-wrap",
+            " catalog-year-sort-btn",
+            true,
+            "Newest",
+          ),
+          scope + "-filter-minimized-info",
+        );
       }
-      const typeWrap = `<div class="comp-net-wrap" id="${prefix}type-wrap"><input type="text" class="filter-select filter-type-select" id="${prefix}type-input" placeholder="${typePh}" readonly autocomplete="off" onclick="app.toggleTypeDropdown('${scope}')"><button type="button" class="comp-net-clear-btn" id="${prefix}type-clear" onclick="event.stopPropagation();app.clearType('${scope}')">&times;</button><input type="hidden" id="${prefix}type" value="${defTypeVal}"><div class="comp-net-dropdown" id="${prefix}type-drop"></div></div>`;
+      const typeWrap = sBox(
+        "type",
+        typePh,
+        "toggleTypeDropdown",
+        "clearType",
+        isExp ? "all" : "",
+      );
       const mtypeWrap =
         isPerson || isSource
-          ? `<div class="comp-net-wrap" id="${prefix}mtype-wrap" style="display:none;"><input type="text" class="filter-select filter-type-select" id="${prefix}mtype-input" placeholder="Type" readonly autocomplete="off" onclick="app.toggleCatalogMediaTypeDropdown('${scope}')"><button type="button" class="comp-net-clear-btn" id="${prefix}mtype-clear" onclick="event.stopPropagation();app.clearCatalogMediaType('${scope}')">&times;</button><input type="hidden" id="${prefix}mtype" value="all"><div class="comp-net-dropdown" id="${prefix}mtype-drop"></div></div>`
+          ? sBox(
+              "mtype",
+              "Type",
+              "toggleCatalogMediaTypeDropdown",
+              "clearCatalogMediaType",
+              "all",
+              true,
+            )
           : "";
-      let filterBoxes = "";
+      const genreBox = mBox("genre", "genre", "Genre"),
+        yearBox = mBox("year", "year", "Year"),
+        countryBox = mBox("country", "country", "Country"),
+        personBox = mBox("person", "person", "Cast & Crew", "searchPerson");
+      const mkActions = (cId, cFn, clrFn, closeFn) =>
+        '<div class="filter-actions-row"><button type="button" class="filter-confirm-btn" id="' +
+        cId +
+        '" onclick="app.' +
+        cFn +
+        '()" title="Apply Filters">Apply</button><button type="button" class="filter-clear-all-btn" id="' +
+        prefix +
+        'clear-all-btn" onclick="app.' +
+        clrFn +
+        '()">Clear</button><button type="button" class="filter-close-btn" onclick="app.' +
+        closeFn +
+        '()">Close</button></div>';
+      let filterBoxes = typeWrap + mtypeWrap + genreBox + yearBox + countryBox,
+        actionsRow = "";
       if (isPerson) {
-        filterBoxes = `${typeWrap}
-${mtypeWrap}
-${mBox("genre", "genre", "Genre", "", false, prefix, scope)}
-${mBox("year", "year", "Year", "", false, prefix, scope)}
-${mBox("country", "country", "Country", "", false, prefix, scope)}
-<button type="button" class="filter-clear-all-btn" id="${prefix}clear-all-btn" onclick="app.clearPersonFilters()">&times;</button>`;
+        actionsRow = mkActions(
+          "pf-confirm-btn",
+          "confirmPersonFilters",
+          "clearPersonFilters",
+          "togglePersonFilterBar(false)",
+        );
       } else if (isSource) {
-        filterBoxes = `${typeWrap}
-${mtypeWrap}
-${mBox("genre", "genre", "Genre", "", false, prefix, scope)}
-${mBox("year", "year", "Year", "", false, prefix, scope)}
-${mBox("country", "country", "Country", "", false, prefix, scope)}
-${mBox("person", "person", "Cast & Crew", "searchPerson", false, prefix, scope)}
-<button type="button" class="filter-clear-all-btn" id="${prefix}clear-all-btn" onclick="app.clearSourceFilters()">&times;</button>`;
+        filterBoxes += personBox;
+        actionsRow = mkActions(
+          "sf-confirm-btn",
+          "confirmSourceFilters",
+          "clearSourceFilters",
+          "toggleSourceFilterBar(false)",
+        );
       } else {
-        filterBoxes = `${typeWrap}
-${isExp ? mBox("exp-role", "exp-role", "Department", "", true, prefix, scope, true) : ""}
-${mBox("genre", "genre", "Genre", "", false, prefix, scope)}
-${mBox("genre2", "genre2", "Genre", "", true, prefix, scope)}
-${isExp ? mBox("aniTag", "ani-tag", "Tags", "searchAniTag", true, prefix, scope) : ""}
-${isExp ? mBox("season", "season", "Season", "", true, prefix, scope) : ""}
-${isExp ? '<div class="filter-year-group" id="filter-year-group">' + mBox("year", "year", "Year", "", false, prefix, scope) + '<div class="year-sort-wrap" id="year-sort-wrap" style="display:none;"><div class="year-sort-btn" id="year-sort-btn"><button type="button" class="year-sort-half year-sort-desc" id="year-sort-desc-btn" onclick="app.setYearSort(\'desc\')" title="Newest Year First">' + SORT_DESC_SVG(10, 10) + '</button><button type="button" class="year-sort-half year-sort-asc" id="year-sort-asc-btn" onclick="app.setYearSort(\'asc\')" title="Oldest Year First">' + SORT_ASC_SVG(10, 10) + "</button></div></div></div>" : mBox("year", "year", "Year", "", false, prefix, scope)}
-${mBox("compNet", "comp-net", cnPh, "searchCompNet", false, prefix, scope)}
-${mBox("country", "country", "Country", "", false, prefix, scope)}
-${isExp ? '<div class="filter-person-group" id="filter-person-group">' + mBox("person", "person", "Cast & Crew", "searchPerson", false, prefix, scope) + '<div class="person-role-wrap" id="person-role-wrap" style="display:none;"><div class="person-role-btn-group" id="person-role-btn-group"><button type="button" class="person-role-btn" id="person-role-main-btn" onclick="app.setPersonRole(\'main\')">Main</button><button type="button" class="person-role-btn" id="person-role-other-btn" onclick="app.setPersonRole(\'other\')">Other</button></div></div></div>' : mBox("person", "person", "Cast & Crew", "searchPerson", false, prefix, scope)}
-${isExp ? mBox("aniStudio", "ani-studio", "Studios", "searchAniStudio", true, prefix, scope) : ""}
-${isExp ? '<div class="filter-ani-staff-group" id="filter-ani-staff-group" style="display:none;">' + mBox("aniStaff", "ani-staff", "Staff", "searchAniStaff", false, prefix, scope) + '<div class="person-role-wrap" id="ani-staff-role-wrap" style="display:none;"><div class="person-role-btn-group" id="ani-staff-role-btn-group"><button type="button" class="person-role-btn" id="ani-staff-role-main-btn" onclick="app.setAniStaffRole(\'main\')">Main</button><button type="button" class="person-role-btn" id="ani-staff-role-other-btn" onclick="app.setAniStaffRole(\'other\')">Other</button></div></div></div>' : ""}
-${isExp ? '<button type="button" class="filter-clear-all-btn" id="filter-clear-all-btn" onclick="app.clearAllFilters()">&times;</button>' : ""}`;
+        filterBoxes =
+          typeWrap +
+          (isExp
+            ? sortBtns("year-sort", "cycleExploreYearSort()") +
+              mBox("exp-role", "exp-role", "Department", "", true, true)
+            : "") +
+          genreBox +
+          mBox("genre2", "genre2", "Genre", "", true) +
+          (isExp
+            ? mBox("aniTag", "ani-tag", "Tags", "searchAniTag", true) +
+              mBox("season", "season", "Season", "", true)
+            : "") +
+          yearBox +
+          mBox("compNet", "comp-net", cnPh, "searchCompNet") +
+          countryBox +
+          personBox +
+          (isExp
+            ? mBox(
+                "aniStudio",
+                "ani-studio",
+                "Studios",
+                "searchAniStudio",
+                true,
+              ) + mBox("aniStaff", "ani-staff", "Staff", "searchAniStaff", true)
+            : "");
+        if (isExp)
+          actionsRow = mkActions(
+            "filter-confirm-btn",
+            "confirmExploreFilters",
+            "clearAllFilters",
+            "toggleExploreFilterBar(false)",
+          );
       }
       const wrapId = isExp
         ? "explore-filter-boxes-wrap"
-        : `${prefix}boxes-wrap`;
+        : prefix + "boxes-wrap";
+      const modalTagsId = isExp
+        ? "filter-modal-tags"
+        : scope + "-filter-modal-tags";
       return isExp || isPerson || isSource
-        ? `${filterControls}<div class="explore-filter-boxes-wrap" id="${wrapId}">${filterBoxes}</div>`
+        ? filterControls +
+            '<div class="explore-filter-boxes-wrap" id="' +
+            wrapId +
+            '"><div class="filter-modal-header"><div class="filter-modal-title">Filters</div></div><div class="filter-modal-body">' +
+            filterBoxes +
+            '</div><div class="filter-modal-tags" id="' +
+            modalTagsId +
+            '" style="display:none;"></div>' +
+            actionsRow +
+            "</div>"
         : filterBoxes;
     };
-    const ef = this.$g("explore-filter-bar"),
-      bf = this.$g("block-filter-bar"),
-      pf = this.$g("person-catalog-filter-bar"),
-      sf = this.$g("source-catalog-filter-bar");
-    if (ef) {
-      ef.innerHTML = build("filter-", "explore");
-      this.updateExploreFilterToggleUI();
-    }
-    if (bf) bf.innerHTML = build("bc-", "block");
-    if (pf) {
-      pf.innerHTML = build("pf-", "person");
-      this.updatePersonFilterToggleUI();
-    }
-    if (sf) {
-      sf.innerHTML = build("sf-", "source");
-      this.updateSourceFilterToggleUI();
-    }
+    [
+      [
+        "explore-filter-bar",
+        "filter-",
+        "explore",
+        "updateExploreFilterToggleUI",
+      ],
+      ["block-filter-bar", "bc-", "block"],
+      [
+        "person-catalog-filter-bar",
+        "pf-",
+        "person",
+        "updatePersonFilterToggleUI",
+      ],
+      [
+        "source-catalog-filter-bar",
+        "sf-",
+        "source",
+        "updateSourceFilterToggleUI",
+      ],
+    ].forEach(([elId, pfx, sc, uiFn]) => {
+      const el = this.$g(elId);
+      if (!el) return;
+      el.innerHTML = build(pfx, sc);
+      if (uiFn) this[uiFn]();
+    });
   },
   renderOptionsSheet: function () {
     const sl = this.$g("sheet-list");
     if (!sl) return;
-    const items = OPTIONS_ITEMS_DATA;
-    sl.innerHTML = items
-      .map((it) => {
-        if (!it) return '<div class="sheet-divider"></div>';
-        const [opt, label, svgPaths, vb, isFill] = it;
-        const clickAct =
-          opt === "github"
-            ? "app.closeOptionsSheet();window.open('https://github.com/rzocey/Strim/','_blank','noopener,noreferrer')"
-            : "app.openOption('" + opt + "')";
-        const svgAttrs = isFill
-          ? 'width="18" height="18" viewBox="' +
-            (vb || "0 0 16 16") +
-            '" fill="currentColor"'
-          : 'width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
-        return `<div class="sheet-item" onclick="${clickAct}"><div class="sheet-item-icon"><svg ${svgAttrs}>${svgPaths}</svg></div><div class="sheet-item-label">${label}</div></div>`;
-      })
-      .join("");
+    sl.innerHTML = OPTIONS_ITEMS_DATA.map((it) => {
+      if (!it) return '<div class="sheet-divider"></div>';
+      const [opt, label, svgPaths, vb, isFill] = it;
+      const clickAct =
+        opt === "github"
+          ? "app.closeOptionsSheet();window.open('https://github.com/rzocey/Strim/','_blank','noopener,noreferrer')"
+          : "app.openOption('" + opt + "')";
+      const svgAttrs = isFill
+        ? 'width="18" height="18" viewBox="' +
+          (vb || "0 0 16 16") +
+          '" fill="currentColor"'
+        : 'width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+      return (
+        '<div class="sheet-item" onclick="' +
+        clickAct +
+        '"><div class="sheet-item-icon"><svg ' +
+        svgAttrs +
+        ">" +
+        svgPaths +
+        '</svg></div><div class="sheet-item-label">' +
+        label +
+        "</div></div>"
+      );
+    }).join("");
+  },
+  _prefRow: function (title, desc, ctrlHtml = "") {
+    return (
+      '<div class="pref-row"><div class="pref-info"><div class="pref-title">' +
+      title +
+      '</div><div class="pref-desc">' +
+      desc +
+      "</div></div>" +
+      ctrlHtml +
+      "</div>"
+    );
   },
   renderCustomizeModal: function () {
     const cb = this.$g("customize-body");
     if (!cb) return;
-    const qRow = (
-      pref,
-      title,
-      desc,
-      id,
-      opts = [
-        { v: "low", l: "Low" },
-        { v: "mid", l: "Medium" },
-        { v: "high", l: "High" },
-      ],
-    ) =>
-      '<div class="pref-row"><div class="pref-info"><div class="pref-title">' +
-      title +
-      '</div><div class="pref-desc">' +
-      desc +
-      '</div></div><select id="' +
-      id +
-      '" class="w-select" style="width:auto;min-width:120px;padding:6px 10px;" onchange="app.updatePref(\'' +
-      pref +
-      "', this.value)\">" +
-      opts
-        .map(
-          (o) =>
-            '<option value="' +
-            o.v +
-            '"' +
-            (o.v === "high" ? " selected" : "") +
-            ">" +
-            o.l +
-            "</option>",
-        )
-        .join("") +
-      "</select></div>";
-    const sRow = (pref, title, desc, id, chk = false) =>
-      '<div class="pref-row"><div class="pref-info"><div class="pref-title">' +
-      title +
-      '</div><div class="pref-desc">' +
-      desc +
-      '</div></div><label class="pref-switch"><input type="checkbox" id="' +
-      id +
-      '"' +
-      (chk ? " checked" : "") +
-      " onchange=\"app.updatePref('" +
-      pref +
-      '\', this.checked)"><span class="pref-slider"></span></label></div>';
+    const qOpts = [
+      { v: "low", l: "Low" },
+      { v: "mid", l: "Medium" },
+      { v: "high", l: "High" },
+    ];
+    const qRow = (pref, title, desc, id, opts = qOpts) =>
+      this._prefRow(
+        title,
+        desc,
+        '<select id="' +
+          id +
+          '" class="w-select" style="width:auto;min-width:120px;padding:6px 10px;" onchange="app.updatePref(\'' +
+          pref +
+          "', this.value)\">" +
+          opts
+            .map(
+              (o) =>
+                '<option value="' +
+                o.v +
+                '"' +
+                (o.v === "high" ? " selected" : "") +
+                ">" +
+                o.l +
+                "</option>",
+            )
+            .join("") +
+          "</select>",
+      );
+    const sRow = (pref, title, desc, id) =>
+      this._prefRow(
+        title,
+        desc,
+        '<label class="pref-switch"><input type="checkbox" id="' +
+          id +
+          '" onchange="app.updatePref(\'' +
+          pref +
+          '\', this.checked)"><span class="pref-slider"></span></label>',
+      );
+    const q4Opts = [...qOpts, { v: "vhigh", l: "Very High" }];
     cb.innerHTML =
-      '<div class="pref-row"><div class="pref-info"><div class="pref-title">Change Navigation Bar Location</div><div class="pref-desc">Press and hold the navigation bar to drag it to a different position.</div></div></div>' +
+      this._prefRow(
+        "Change Navigation Bar Location",
+        "Press and hold the navigation bar to drag it to a different position.",
+      ) +
       sRow(
         "titleLogo",
         "Title Logo Image",
@@ -4071,24 +4130,14 @@ ${isExp ? '<button type="button" class="filter-clear-all-btn" id="filter-clear-a
         "Poster Quality",
         "Resolution for poster art, catalog, and preview.",
         "pref-poster-quality",
-        [
-          { v: "low", l: "Low" },
-          { v: "mid", l: "Medium" },
-          { v: "high", l: "High" },
-          { v: "vhigh", l: "Very High" },
-        ],
+        q4Opts,
       ) +
       qRow(
         "logoQuality",
         "Title Logo Quality",
         "Resolution for show and movie logo artwork.",
         "pref-logo-quality",
-        [
-          { v: "low", l: "Low" },
-          { v: "mid", l: "Medium" },
-          { v: "high", l: "High" },
-          { v: "vhigh", l: "Very High" },
-        ],
+        q4Opts,
       ) +
       sRow(
         "turnOffAutoSlide",
@@ -4107,10 +4156,29 @@ ${isExp ? '<button type="button" class="filter-clear-all-btn" id="filter-clear-a
     const sb = this.$g("storage-body");
     if (!sb) return;
     const actRow = (title, desc, type) =>
-      `<div class="pref-row"><div class="pref-info"><div class="pref-title">${title}</div><div class="pref-desc">${desc}</div></div><button type="button" class="storage-action-btn" onclick="app.showCustomPrompt('${type}')" title="${title}">${TRASH_SVG}</button></div>`;
-    sb.innerHTML = `<div id="storage-stats-container" class="pref-row" style="opacity:0.85;font-size:0.85rem;display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:10px 14px;"><div id="storage-stat-cache">Data Cache: Calculating...</div><div id="storage-stat-user">User Data: Calculating...</div></div>
-${actRow("Clear Data Cache", "Removes stored API responses, metadata, and search results. Keeping this cache helps the app load faster and reduces data usage, though it is safe to clear while preserving saved lists and history.", "clear_cache")}
-${actRow("Reset User Data", "Permanently erases all saved preferences, custom lists, watch history, and caches, returning the app to its default state.", "reset_default")}`;
+      this._prefRow(
+        title,
+        desc,
+        '<button type="button" class="storage-action-btn" onclick="app.showCustomPrompt(\'' +
+          type +
+          '\')" title="' +
+          title +
+          '">' +
+          TRASH_SVG +
+          "</button>",
+      );
+    sb.innerHTML =
+      '<div id="storage-stats-container" class="pref-row" style="opacity:0.85;font-size:0.85rem;display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:10px 14px;"><div id="storage-stat-cache">Data Cache: Calculating...</div><div id="storage-stat-user">User Data: Calculating...</div></div>' +
+      actRow(
+        "Clear Data Cache",
+        "Removes stored API responses, metadata, and search results. Keeping this cache helps the app load faster and reduces data usage, though it is safe to clear while preserving saved lists and history.",
+        "clear_cache",
+      ) +
+      actRow(
+        "Reset User Data",
+        "Permanently erases all saved preferences, custom lists, watch history, and caches, returning the app to its default state.",
+        "reset_default",
+      );
     this.updateStorageStats();
   },
   updateStorageStats: function () {
@@ -4161,24 +4229,58 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
   renderWatchControls: function () {
     const wc = this.$g("w-controls-bar");
     if (!wc) return;
-    wc.innerHTML = `
-<button class="w-btn w-btn-icon w-collapse-btn" id="w-col-left-btn" onclick="app.toggleCollapse('left')">${EXPAND_LEFT_SVG(18)}</button>
-<button class="w-btn w-btn-icon w-collapse-btn" id="w-col-up-btn" onclick="app.toggleCollapse('up')">${EXPAND_UP_SVG(18)}</button>
-<div class="w-controls-left">
-<button class="w-btn w-btn-icon" id="w-back-btn" onclick="app.goBack()">${W_BACK_SVG(24, 24)}</button>
-<button class="w-btn w-btn-icon" id="w-refresh-btn" onclick="app.refreshPlayer()">${W_REFRESH_SVG(21, 21)}</button>
-<button class="w-btn w-btn-icon" id="w-menu-btn" onclick="app.toggleWatchMenu('ep', event)">${W_MENU_SVG(21, 21)}</button>
-</div>
-<div class="w-controls-right">
-<button class="w-btn w-btn-icon" id="w-gear-btn" onclick="app.toggleWatchMenu('server', event)">${W_GEAR_SVG(17, 17)}</button>
-<button class="w-btn w-btn-icon" id="w-prev-btn" onclick="app.watchNextPrev(-1)">${W_PREV_SVG(21, 21)}</button>
-<button class="w-btn w-btn-icon" id="w-next-btn" onclick="app.watchNextPrev(1)">${W_NEXT_SVG(21, 21)}</button>
-<button class="w-btn w-btn-icon" id="w-fs-btn" onclick="app.toggleFullscreen()">${W_FS_SVG(21, 21)}</button>
-</div>
-<button class="w-btn w-btn-icon w-collapse-btn" id="w-col-down-btn" onclick="app.toggleCollapse('down')">${EXPAND_DOWN_SVG(18)}</button>
-<button class="w-btn w-btn-icon w-collapse-btn" id="w-col-right-btn" onclick="app.toggleCollapse('right')">${EXPAND_RIGHT_SVG(18)}</button>
-<div class="w-menu-panel" id="w-ep-panel" onclick="event.stopPropagation()"><select class="w-select" id="w-season-sel" onchange="app.watchChangeSeason(this.value)"></select><select class="w-select" id="w-ep-sel" onchange="app.watchChangeEpisode(this.value)"></select></div>
-<div class="w-menu-panel" id="w-server-panel" onclick="event.stopPropagation()"><select class="w-select" id="w-player-type-sel" onchange="app.watchChangeType(this.value)" style="display:none;"></select><select class="w-select" id="w-server-num-sel" onchange="app.watchChangeServer(this.value)"></select><div class="w-auto-next-row" id="w-auto-next-row"><span class="w-auto-next-label">Auto Next</span><label class="pref-switch"><input type="checkbox" id="w-auto-next-toggle" onchange="app.toggleAutoNext(this.checked)"><span class="pref-slider"></span></label></div></div>`;
+    const wBtn = (id, fn, icon, extra = "") =>
+      '<button class="w-btn w-btn-icon' +
+      extra +
+      '" id="' +
+      id +
+      '" onclick="app.' +
+      fn +
+      '">' +
+      icon +
+      "</button>";
+    wc.innerHTML =
+      wBtn(
+        "w-col-left-btn",
+        "toggleCollapse('left')",
+        EXPAND_LEFT_SVG(18),
+        " w-collapse-btn",
+      ) +
+      wBtn(
+        "w-col-up-btn",
+        "toggleCollapse('up')",
+        EXPAND_UP_SVG(18),
+        " w-collapse-btn",
+      ) +
+      '<div class="w-controls-left">' +
+      wBtn("w-back-btn", "playerGoBack()", W_BACK_SVG(24, 24)) +
+      wBtn("w-refresh-btn", "refreshPlayer()", W_REFRESH_SVG(21, 21)) +
+      wBtn("w-menu-btn", "toggleWatchMenu('ep', event)", W_MENU_SVG(21, 21)) +
+      "</div>" +
+      '<div class="w-controls-right">' +
+      wBtn(
+        "w-gear-btn",
+        "toggleWatchMenu('server', event)",
+        W_GEAR_SVG(17, 17),
+      ) +
+      wBtn("w-prev-btn", "watchNextPrev(-1)", W_PREV_SVG(21, 21)) +
+      wBtn("w-next-btn", "watchNextPrev(1)", W_NEXT_SVG(21, 21)) +
+      wBtn("w-fs-btn", "toggleFullscreen()", W_FS_SVG(21, 21)) +
+      "</div>" +
+      wBtn(
+        "w-col-down-btn",
+        "toggleCollapse('down')",
+        EXPAND_DOWN_SVG(18),
+        " w-collapse-btn",
+      ) +
+      wBtn(
+        "w-col-right-btn",
+        "toggleCollapse('right')",
+        EXPAND_RIGHT_SVG(18),
+        " w-collapse-btn",
+      ) +
+      '<div class="w-menu-panel" id="w-ep-panel" onclick="event.stopPropagation()"><select class="w-select" id="w-season-sel" onchange="app.watchChangeSeason(this.value)"></select><select class="w-select" id="w-ep-sel" onchange="app.watchChangeEpisode(this.value)"></select></div>' +
+      '<div class="w-menu-panel" id="w-server-panel" onclick="event.stopPropagation()"><select class="w-select" id="w-player-type-sel" onchange="app.watchChangeType(this.value)" style="display:none;"></select><select class="w-select" id="w-server-num-sel" onchange="app.watchChangeServer(this.value)"></select><div class="w-auto-next-row" id="w-auto-next-row"><span class="w-auto-next-label">Auto Next</span><label class="pref-switch"><input type="checkbox" id="w-auto-next-toggle" onchange="app.toggleAutoNext(this.checked)"><span class="pref-slider"></span></label></div></div>';
     const autoNextChk = this.$g("w-auto-next-toggle");
     if (autoNextChk)
       autoNextChk.checked = this.$storeGet("sh_auto_next", true) !== false;
@@ -4203,13 +4305,70 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
         "about",
         "Disclaimer",
         "about-box",
-        ' <div class="about-body"><div class="about-card"><p>This site is an open-source media indexer and catalog designed to provide a personalized, customizable browsing experience. All title details, metadata, and artwork are aggregated automatically via third-party services and public APIs. This site does not use cookies. All watchlists, preferences, history, and API caches are saved locally using browser localStorage.</p></div><div class="about-card"><p>This project uses the TMDB API but is not endorsed or certified by TMDB. Additional metadata and artwork are sourced from AniList, MAL, OMDb, TVmaze, Fanart.tv, and Wikipedia.</p></div><div class="about-card"><p>This site is a client-side web application that does not host, store, upload, restream, or re-broadcast any video files or media content. All playback is provided entirely by independent, unaffiliated third-party services via external iframe embeds. This site acts solely as a user interface and has no control over, ownership of, or affiliation with the content, cookies, or advertisements operated by external servers.</p></div><div class="about-card"><p>This site is provided "as is" without warranties of any kind, either express or implied. No guarantees are made regarding the availability, accuracy, safety, or legality of third-party APIs or external embedded content. Use is entirely at your own risk, and users are solely responsible for their interactions with any third-party services accessed through this site.</p></div></div>',
+        '<div class="about-body"><div class="about-card"><p>This site is an open-source media indexer and catalog designed to provide a personalized, customizable browsing experience. All title details, metadata, and artwork are aggregated automatically via third-party services and public APIs. This site does not use cookies. All watchlists, preferences, history, and API caches are saved locally using browser localStorage.</p></div><div class="about-card"><p>This project uses the TMDB API but is not endorsed or certified by TMDB. Additional metadata and artwork are sourced from AniList, MAL, OMDb, TVmaze, Fanart.tv, and Wikipedia.</p></div><div class="about-card"><p>This site is a client-side web application that does not host, store, upload, restream, or re-broadcast any video files or media content. All playback is provided entirely by independent, unaffiliated third-party services via external iframe embeds. This site acts solely as a user interface and has no control over, ownership of, or affiliation with the content, cookies, or advertisements operated by external servers.</p></div><div class="about-card"><p>This site is provided "as is" without warranties of any kind, either express or implied. No guarantees are made regarding the availability, accuracy, safety, or legality of third-party APIs or external embedded content. Use is entirely at your own risk, and users are solely responsible for their interactions with any third-party services accessed through this site.</p></div></div>',
       ],
     ];
-    const h = [];
-    for (let i = 0; i < modals.length; i++) {
+    const mkDots = (id) =>
+      '<div class="dots-loader" id="' +
+      id +
+      '" style="display:none;">' +
+      DOTS_HTML +
+      "</div>";
+    const peBox = (id, boxCls, closeFn, hdrCls, hdrHtml, midHtml, lpfx) =>
+      '<div id="' +
+      id +
+      '" class="custom-prompt-overlay" onclick="app.' +
+      closeFn +
+      '(event)"><div class="person-ep-box' +
+      boxCls +
+      '" onclick="event.stopPropagation()"><div class="pe-header' +
+      hdrCls +
+      '">' +
+      hdrHtml +
+      '<button type="button" class="sheet-close-btn pe-close-btn" onclick="app.' +
+      closeFn +
+      '()">&times;</button></div>' +
+      midHtml +
+      '<div class="pe-list-wrap"><div id="' +
+      lpfx +
+      '-loader" class="pe-loader-overlay" style="display:none;">' +
+      DOTS_HTML +
+      '</div><div id="' +
+      lpfx +
+      '-list" class="pe-ep-list"></div></div></div></div>';
+    const h = [
+      '<div id="trailer-modal"><div class="trailer-modal-content" onclick="event.stopPropagation()"><button class="trailer-close-btn" onclick="app.closeTrailer(null)">&times;</button><div class="trailer-iframe-wrapper">' +
+        mkDots("trailer-loader") +
+        '<iframe id="trailer-iframe" src="" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div></div></div>',
+      '<div class="custom-prompt-overlay" id="custom-prompt" onclick="app.closeCustomPrompt(event)" onwheel="event.preventDefault()"><div class="custom-prompt-box" onclick="event.stopPropagation()"><div class="custom-prompt-title">Confirm Action</div><div class="custom-prompt-msg" id="custom-prompt-msg">Are you sure?</div><div class="custom-prompt-actions"><button class="custom-prompt-btn cancel" onclick="app.closeCustomPrompt()">Cancel</button><button class="custom-prompt-btn confirm" id="custom-prompt-confirm-btn">OK</button></div></div></div>',
+      '<div id="media-lightbox-modal" onclick="app.closeMediaLightbox(event)">' +
+        mkDots("media-lightbox-loader") +
+        '<div class="media-lightbox-content" onclick="event.stopPropagation()"><img id="media-lightbox-img" class="media-lightbox-img" src="" alt="Media Preview"></div></div>',
+      peBox(
+        "person-ep-modal",
+        "",
+        "closePersonEpisodesModal",
+        "",
+        '<img id="pe-poster" class="pe-poster" alt=""><div class="pe-header-info"><div id="pe-title" class="pe-title-row clickable" onclick="app.openShowFromPersonModal()"></div><div id="pe-sub" class="pe-sub"></div></div>',
+        '<div class="pe-season-label">SEASON</div><div class="scroll-row-container pe-seasons-container"><div id="pe-seasons-row" class="scroll-row pe-seasons-row" onscroll="app.checkScrollArrow(this)"></div></div>',
+        "pe",
+      ),
+      peBox(
+        "ep-cast-modal",
+        " ep-cast-box",
+        "closeEpisodeCastModal",
+        " epc-header",
+        '<div class="pe-header-info"><div id="epc-title" class="epc-title"></div></div>',
+        '<div id="epc-cast-toggle" role="button" class="si-cast-toggle-title epc-cast-toggle" onclick="app.toggleEpCastViewMode()" style="display:none;"><span>Cast</span><span class="si-cast-toggle-icon">' +
+          EXPAND_DOWN_SVG(16, 16) +
+          "</span></div>",
+        "epc",
+      ),
+      '<div class="custom-prompt-overlay" id="list-io-modal" onclick="app.closeListIoModal(event)" onwheel="event.stopPropagation()"><div class="customize-box list-io-box" onclick="event.stopPropagation()"><div class="customize-header"><div class="customize-title" id="list-io-title"></div><button type="button" class="sheet-close-btn" onclick="app.closeListIoModal()">&times;</button></div><div class="customize-body" id="list-io-body"></div><div class="list-io-footer" id="list-io-footer"></div></div></div>',
+    ];
+    for (let i = modals.length - 1; i >= 0; i--) {
       const m = modals[i];
-      h.push(
+      h.unshift(
         '<div id="' +
           m[0] +
           '-modal" class="custom-prompt-overlay" onclick="app.toggleAppModal(\'' +
@@ -4225,34 +4384,7 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
           "</div></div>",
       );
     }
-    h.push(
-      '<div id="trailer-modal"><div class="trailer-modal-content" onclick="event.stopPropagation()"><button class="trailer-close-btn" onclick="app.closeTrailer(null)">&times;</button><div class="trailer-iframe-wrapper"><div class="dots-loader" id="trailer-loader" style="display:none;"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><iframe id="trailer-iframe" src="" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div></div></div>',
-    );
-    h.push(
-      '<div class="custom-prompt-overlay" id="custom-prompt" onclick="app.closeCustomPrompt(event)" onwheel="event.preventDefault()"><div class="custom-prompt-box" onclick="event.stopPropagation()"><div class="custom-prompt-title">Confirm Action</div><div class="custom-prompt-msg" id="custom-prompt-msg">Are you sure?</div><div class="custom-prompt-actions"><button class="custom-prompt-btn cancel" onclick="app.closeCustomPrompt()">Cancel</button><button class="custom-prompt-btn confirm" id="custom-prompt-confirm-btn">OK</button></div></div></div>',
-    );
-    h.push(
-      '<div id="media-lightbox-modal" onclick="app.closeMediaLightbox(event)"><div class="dots-loader" id="media-lightbox-loader" style="display:none;"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div><div class="media-lightbox-content" onclick="event.stopPropagation()"><img id="media-lightbox-img" class="media-lightbox-img" src="" alt="Media Preview"></div></div>',
-    );
-    h.push(
-      '<div id="person-ep-modal" class="custom-prompt-overlay" onclick="app.closePersonEpisodesModal(event)"><div class="person-ep-box" onclick="event.stopPropagation()"><div class="pe-header"><img id="pe-poster" class="pe-poster" alt=""><div class="pe-header-info"><div id="pe-title" class="pe-title-row clickable" onclick="app.openShowFromPersonModal()"></div><div id="pe-sub" class="pe-sub"></div></div><button type="button" class="sheet-close-btn pe-close-btn" onclick="app.closePersonEpisodesModal()">&times;</button></div><div class="pe-season-label">SEASON</div><div class="scroll-row-container pe-seasons-container"><div id="pe-seasons-row" class="scroll-row pe-seasons-row" onscroll="app.checkScrollArrow(this)"></div></div><div class="pe-list-wrap"><div id="pe-loader" class="pe-loader-overlay" style="display:none;">' +
-        DOTS_HTML +
-        '</div><div id="pe-ep-list" class="pe-ep-list"></div></div></div></div>',
-    );
-    h.push(
-      '<div id="ep-cast-modal" class="custom-prompt-overlay" onclick="app.closeEpisodeCastModal(event)"><div class="person-ep-box ep-cast-box" onclick="event.stopPropagation()"><div class="pe-header epc-header"><div class="pe-header-info"><div id="epc-title" class="epc-title"></div></div><button type="button" class="sheet-close-btn pe-close-btn" onclick="app.closeEpisodeCastModal()">&times;</button></div><div id="epc-cast-toggle" role="button" class="si-cast-toggle-title epc-cast-toggle" onclick="app.toggleEpCastViewMode()" style="display:none;"><span>Cast</span><span class="si-cast-toggle-icon">' +
-        EXPAND_DOWN_SVG(16, 16) +
-        '</span></div><div class="pe-list-wrap"><div id="epc-loader" class="pe-loader-overlay" style="display:none;">' +
-        DOTS_HTML +
-        '</div><div id="epc-list" class="pe-ep-list"></div></div></div></div>',
-    );
-    h.push(
-      '<div class="custom-prompt-overlay" id="list-io-modal" onclick="app.closeListIoModal(event)" onwheel="event.stopPropagation()"><div class="customize-box list-io-box" onclick="event.stopPropagation()"><div class="customize-header"><div class="customize-title" id="list-io-title"></div><button type="button" class="sheet-close-btn" onclick="app.closeListIoModal()">&times;</button></div><div class="customize-body" id="list-io-body"></div><div class="list-io-footer" id="list-io-footer"></div></div></div>',
-    );
     mc.innerHTML = h.join("");
-  },
-  fetchShowMedia(movieData) {
-    return this.fetchMovieMedia(movieData);
   },
   getMediaPageCapacity() {
     const w = window.innerWidth;
@@ -4270,20 +4402,14 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
       this.renderMovieMediaSet(targetPage);
     }
   },
-  toggleMediaViewer() {
-    return this.toggleMovieMedia();
-  },
   toggleVoteFluctuate(btn, targetId) {
     const target = this.$g(targetId);
     if (!target) return;
     const isActive = target.classList.contains("active");
     document
       .querySelectorAll(
-        ".vote-fluctuate-msg.active, .ep-vote-fluctuate-msg.active",
+        ".vote-fluctuate-msg.active, .ep-vote-fluctuate-msg.active, .rating-hint-btn.active",
       )
-      .forEach((el) => el.classList.remove("active"));
-    document
-      .querySelectorAll(".rating-hint-btn.active")
       .forEach((el) => el.classList.remove("active"));
     if (!isActive) {
       target.classList.add("active");
@@ -4328,28 +4454,44 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
     }
     return out;
   },
-  buildListExportPayload: function (type, lists) {
+  _ioBtn: function (
+    label,
+    clickJs,
+    cls = "btn-primary",
+    extraStyle = "border-radius:10px;",
+  ) {
+    return (
+      '<button type="button" class="' +
+      cls +
+      '" style="padding:10px 18px;' +
+      extraStyle +
+      '" onclick="' +
+      clickJs +
+      '">' +
+      label +
+      "</button>"
+    );
+  },
+  buildExportEnvelope: function (type, extra) {
     return {
       app: "SiteName",
       version: 1,
       exportedAt: new Date().toISOString(),
-      type: type,
+      type,
+      ...extra,
+    };
+  },
+  buildListExportPayload: function (type, lists) {
+    return this.buildExportEnvelope(type, {
       lists: lists.map((l) => ({
         name: l.name,
         isWatched: Boolean(l.isWatched),
         items: this.serializeListItems(l.items || []),
       })),
-    };
+    });
   },
   downloadJsonFile: function (filename, payloadObj) {
     const jsonStr = JSON.stringify(payloadObj, null, 2);
-    if (
-      window.AndroidBridge &&
-      typeof window.AndroidBridge.exportJsonFile === "function"
-    ) {
-      window.AndroidBridge.exportJsonFile(filename, jsonStr);
-      return;
-    }
     try {
       const blob = new Blob([jsonStr], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -4367,13 +4509,6 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
   },
   triggerListImport: function (scope) {
     this._pendingImportScope = scope || "bookmark";
-    if (
-      window.AndroidBridge &&
-      typeof window.AndroidBridge.importJsonFile === "function"
-    ) {
-      window.AndroidBridge.importJsonFile();
-      return;
-    }
     const inp = this.$g("list-json-file-input");
     if (!inp) return;
     inp.value = "";
@@ -4394,9 +4529,6 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
     };
     reader.readAsText(file);
   },
-  sanitizeImportedItems: function (arr) {
-    return this.serializeListItems(arr, true);
-  },
   parseImportedListData: function (rawText) {
     let parsed = null;
     try {
@@ -4406,35 +4538,29 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
     }
     const lists = [];
     if (Array.isArray(parsed)) {
-      const items = this.sanitizeImportedItems(parsed);
+      const items = this.serializeListItems(parsed, true);
       if (items.length > 0)
         lists.push({ name: "Imported List", isWatched: false, items: items });
-    } else if (parsed && Array.isArray(parsed.lists)) {
-      for (let i = 0; i < parsed.lists.length; i++) {
-        const entry = parsed.lists[i];
-        if (!entry || typeof entry !== "object") continue;
-        const items = this.sanitizeImportedItems(entry.items);
+    } else if (
+      parsed &&
+      (Array.isArray(parsed.lists) || Array.isArray(parsed.items))
+    ) {
+      const src = Array.isArray(parsed.lists) ? parsed.lists : [parsed];
+      src.forEach((entry, i) => {
+        if (!entry || typeof entry !== "object") return;
+        const defName = Array.isArray(parsed.lists)
+          ? "Imported List " + (i + 1)
+          : "Imported List";
         const name =
-          String(entry.name || "Imported List " + (i + 1))
+          String(entry.name || defName)
             .trim()
-            .slice(0, 40) || "Imported List " + (i + 1);
+            .slice(0, 40) || defName;
         lists.push({
           name: name,
           isWatched:
             Boolean(entry.isWatched) || name.toLowerCase() === "watched",
-          items: items,
+          items: this.serializeListItems(entry.items, true),
         });
-      }
-    } else if (parsed && Array.isArray(parsed.items)) {
-      const name =
-        String(parsed.name || "Imported List")
-          .trim()
-          .slice(0, 40) || "Imported List";
-      lists.push({
-        name: name,
-        isWatched:
-          Boolean(parsed.isWatched) || name.toLowerCase() === "watched",
-        items: this.sanitizeImportedItems(parsed.items),
       });
     }
     if (lists.length === 0) return null;
@@ -4444,28 +4570,26 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
         : null;
     return { type: fileType, lists: lists };
   },
-  buildIncomingEqSet: function (incomingItems) {
-    const set = new Set();
-    for (let i = 0; i < incomingItems.length; i++) {
-      const it = incomingItems[i];
-      const eqIds = this.getEquivalentIds(it.id, it);
-      eqIds.forEach((eid) => set.add(String(eid)));
-    }
-    return set;
-  },
   hasListConflict: function (existingMap, incomingItems) {
     const entries = Object.values(existingMap || {}).filter(
       (it) => it && it.id,
     );
     if (entries.length === 0) return false;
-    const incomingSet = this.buildIncomingEqSet(incomingItems);
+    const incomingSet = new Set();
+    for (let i = 0; i < incomingItems.length; i++) {
+      const it = incomingItems[i];
+      this.getEquivalentIds(it.id, it).forEach((eid) =>
+        incomingSet.add(String(eid)),
+      );
+    }
     for (let i = 0; i < entries.length; i++) {
       const ex = entries[i];
-      const exEq = this.getEquivalentIds(ex.id, ex);
-      const matchesIncoming = Array.from(exEq).some((eid) =>
-        incomingSet.has(String(eid)),
-      );
-      if (!matchesIncoming) return true;
+      if (
+        !Array.from(this.getEquivalentIds(ex.id, ex)).some((eid) =>
+          incomingSet.has(String(eid)),
+        )
+      )
+        return true;
     }
     return false;
   },
@@ -4488,23 +4612,16 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
     return result;
   },
   openListIoModal: function (titleText, bodyHtml, footerHtml) {
-    const modal = this.$g("list-io-modal");
-    const titleEl = this.$g("list-io-title");
-    const bodyEl = this.$g("list-io-body");
-    const footerEl = this.$g("list-io-footer");
-    if (!modal || !titleEl || !bodyEl || !footerEl) return;
-    titleEl.innerText = titleText || "";
-    bodyEl.innerHTML = bodyHtml || "";
-    footerEl.innerHTML = footerHtml || "";
-    modal.classList.add("active");
-    document.body.classList.add("modal-open");
-    if (!window.history.state || window.history.state.modal !== "list_io") {
-      window.history.pushState(
-        { modal: "list_io", view: this.currentView },
-        "",
-        window.location.href,
-      );
-    }
+    if (!this.$g("list-io-modal")) return;
+    [
+      ["list-io-title", "innerText", titleText],
+      ["list-io-body", "innerHTML", bodyHtml],
+      ["list-io-footer", "innerHTML", footerHtml],
+    ].forEach(([id, prop, val]) => {
+      const el = this.$g(id);
+      if (el) el[prop] = val || "";
+    });
+    this._openHistoryModal("list-io-modal", "list_io");
   },
   closeListIoModal: function (e = null, fromPop = false) {
     this._closeHistoryModal("list-io-modal", "list_io", e, fromPop);
@@ -4531,24 +4648,32 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
       return;
     }
     const filename = this.formatExportFilename("Blocklist");
-    const payload = {
-      app: "SiteName",
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      type: "blocklist",
-      titles: titles,
-      categories: categories,
-    };
-    this.downloadJsonFile(filename, payload);
+    this.downloadJsonFile(
+      filename,
+      this.buildExportEnvelope("blocklist", { titles, categories }),
+    );
+  },
+  _listNoteHtml: function (msg) {
+    return (
+      '<div class="list-io-conflict-note">' + this.escListHtml(msg) + "</div>"
+    );
+  },
+  _promptListConflict: function (hasConflict, title, msg, runFn) {
+    if (hasConflict)
+      this.openListConflictModal(
+        title,
+        msg,
+        () => runFn("merge"),
+        () => runFn("replace"),
+      );
+    else runFn("replace");
   },
   openListIoNotice: function (titleText, msgText) {
-    const bodyHtml =
-      '<div class="list-io-conflict-note">' +
-      this.escListHtml(msgText) +
-      "</div>";
-    const footerHtml =
-      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="app.closeListIoModal()">OK</button>';
-    this.openListIoModal(titleText, bodyHtml, footerHtml);
+    this.openListIoModal(
+      titleText,
+      this._listNoteHtml(msgText),
+      this._ioBtn("OK", "app.closeListIoModal()"),
+    );
   },
   processImportedJsonText: function (rawText, scope) {
     if (!rawText) return;
@@ -4571,8 +4696,9 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
         );
         return;
       }
-      const incomingTitles = this.sanitizeImportedItems(
+      const incomingTitles = this.serializeListItems(
         Array.isArray(parsed.titles) ? parsed.titles : [],
+        true,
       );
       const incomingCats = Array.isArray(parsed.categories)
         ? parsed.categories.filter(
@@ -4588,27 +4714,30 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
         this.showToast("No valid blocklist entries found in file.");
         return;
       }
+      const sameTitle = (a, b) =>
+        String(a.id) === String(b.id) && a.type === b.type;
+      const mergeUniq = (cur, inc, eq) => {
+        const out = cur.slice();
+        inc.forEach((x) => {
+          if (!out.some((y) => eq(y, x))) out.push(x);
+        });
+        return out;
+      };
       const finishBlocklistImport = (mode) => {
         if (mode === "replace") {
           this.blocklist = incomingTitles.slice();
           this.catBlocklist = incomingCats.map((c) => ({ ...c }));
         } else {
-          const mergedTitles = (this.blocklist || []).slice();
-          incomingTitles.forEach((it) => {
-            if (
-              !mergedTitles.some(
-                (b) => String(b.id) === String(it.id) && b.type === it.type,
-              )
-            )
-              mergedTitles.push(it);
-          });
-          const mergedCats = (this.catBlocklist || []).slice();
-          incomingCats.forEach((ic) => {
-            if (!mergedCats.some((r) => this.isSameCatBlockRule(r, ic)))
-              mergedCats.push({ ...ic });
-          });
-          this.blocklist = mergedTitles;
-          this.catBlocklist = mergedCats;
+          this.blocklist = mergeUniq(
+            this.blocklist || [],
+            incomingTitles,
+            sameTitle,
+          );
+          this.catBlocklist = mergeUniq(
+            this.catBlocklist || [],
+            incomingCats,
+            (r, ic) => this.isSameCatBlockRule(r, ic),
+          ).map((c) => ({ ...c }));
         }
         this.$storeSet("sh_blocklist", this.blocklist);
         this.$storeSet("sh_cat_blocklist", this.catBlocklist);
@@ -4626,33 +4755,21 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
       const curTitles = this.blocklist || [];
       const curCats = this.catBlocklist || [];
       const hasTitleConflict = curTitles.some(
-        (b) =>
-          !incomingTitles.some(
-            (it) => String(it.id) === String(b.id) && it.type === b.type,
-          ),
+        (b) => !incomingTitles.some((it) => sameTitle(it, b)),
       );
       const hasCatConflict = curCats.some(
         (r) => !incomingCats.some((ic) => this.isSameCatBlockRule(r, ic)),
       );
-      if (
-        (curTitles.length > 0 || curCats.length > 0) &&
-        (hasTitleConflict || hasCatConflict)
-      ) {
-        const msg =
-          "Your Blocklist currently has entries (" +
+      this._promptListConflict(
+        hasTitleConflict || hasCatConflict,
+        "Import Blocklist",
+        "Your Blocklist currently has entries (" +
           curTitles.length +
           " titles, " +
           curCats.length +
-          " rules) that differ from this file.";
-        this.openListConflictModal(
-          "Import Blocklist",
-          msg,
-          () => finishBlocklistImport("merge"),
-          () => finishBlocklistImport("replace"),
-        );
-      } else {
-        finishBlocklistImport("replace");
-      }
+          " rules) that differ from this file.",
+        finishBlocklistImport,
+      );
       return;
     }
     const parsedData = this.parseImportedListData(rawText);
@@ -4685,20 +4802,15 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
     }
     const mergedItems = [];
     const seenEq = new Set();
-    for (let i = 0; i < lists.length; i++) {
-      const items = lists[i].items || [];
-      for (let j = 0; j < items.length; j++) {
-        const it = items[j];
-        const eqIds = this.getEquivalentIds(it.id, it);
-        const already = Array.from(eqIds).some((eid) =>
-          seenEq.has(String(eid)),
-        );
-        if (!already) {
-          eqIds.forEach((eid) => seenEq.add(String(eid)));
+    lists
+      .flatMap((l) => l.items || [])
+      .forEach((it) => {
+        const eqIds = Array.from(this.getEquivalentIds(it.id, it)).map(String);
+        if (!eqIds.some((eid) => seenEq.has(eid))) {
+          eqIds.forEach((eid) => seenEq.add(eid));
           mergedItems.push(it);
         }
-      }
-    }
+      });
     if (mergedItems.length === 0) {
       this.showToast("No valid titles found in file.");
       return;
@@ -4714,36 +4826,30 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
         "Imported " + this._pl(mergedItems.length) + " to Bookmark.",
       );
     };
-    if (this.hasListConflict(this.myList, mergedItems)) {
-      const curCount = Object.keys(this.myList || {}).length;
-      const msg =
-        "Your Bookmark currently has " +
-        this._pl(curCount) +
+    this._promptListConflict(
+      this.hasListConflict(this.myList, mergedItems),
+      "Import Bookmark",
+      "Your Bookmark currently has " +
+        this._pl(Object.keys(this.myList || {}).length) +
         " that differ from this file (" +
         this._pl(mergedItems.length) +
-        ").";
-      this.openListConflictModal(
-        "Import Bookmark",
-        msg,
-        () => finishBookmarkImport("merge"),
-        () => finishBookmarkImport("replace"),
-      );
-    } else {
-      finishBookmarkImport("replace");
-    }
+        ").",
+      finishBookmarkImport,
+    );
   },
   openListConflictModal: function (titleText, noteText, onMerge, onReplace) {
     this._listIoConflictMerge = onMerge;
     this._listIoConflictReplace = onReplace;
-    const bodyHtml =
-      '<div class="list-io-conflict-note">' +
-      this.escListHtml(noteText) +
-      "</div>";
     const footerHtml =
-      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="app.closeListIoModal()">Cancel</button>' +
-      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="app.runListIoConflict(\'merge\')">Merge</button>' +
-      '<button type="button" class="custom-prompt-btn confirm" style="padding:10px 18px;" onclick="app.runListIoConflict(\'replace\')">Replace</button>';
-    this.openListIoModal(titleText, bodyHtml, footerHtml);
+      this._ioBtn("Cancel", "app.closeListIoModal()") +
+      this._ioBtn("Merge", "app.runListIoConflict('merge')") +
+      this._ioBtn(
+        "Replace",
+        "app.runListIoConflict('replace')",
+        "custom-prompt-btn confirm",
+        "",
+      );
+    this.openListIoModal(titleText, this._listNoteHtml(noteText), footerHtml);
   },
   runListIoConflict: function (mode) {
     const fn =
@@ -4781,49 +4887,69 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
   _openListChecklistModal: function (
     title,
     sub,
-    lists,
+    countLabel,
     allChecked,
-    countText,
+    rows,
     actionLabel,
     actionFn,
-    getRowMeta,
   ) {
-    const h = [];
-    h.push('<div class="list-io-sub">' + sub + "</div>");
-    h.push(
+    const mkDots = (id) =>
+      '<div class="dots-loader" id="' +
+      id +
+      '" style="display:none;">' +
+      DOTS_HTML +
+      "</div>";
+    const peBox = (id, boxCls, closeFn, hdrCls, hdrHtml, midHtml, lpfx) =>
+      '<div id="' +
+      id +
+      '" class="custom-prompt-overlay" onclick="app.' +
+      closeFn +
+      '(event)"><div class="person-ep-box' +
+      boxCls +
+      '" onclick="event.stopPropagation()"><div class="pe-header' +
+      hdrCls +
+      '">' +
+      hdrHtml +
+      '<button type="button" class="sheet-close-btn pe-close-btn" onclick="app.' +
+      closeFn +
+      '()">&times;</button></div>' +
+      midHtml +
+      '<div class="pe-list-wrap"><div id="' +
+      lpfx +
+      '-loader" class="pe-loader-overlay" style="display:none;">' +
+      DOTS_HTML +
+      '</div><div id="' +
+      lpfx +
+      '-list" class="pe-ep-list"></div></div></div></div>';
+    const h = [
+      '<div class="list-io-sub">' + sub + "</div>",
       '<label class="list-io-select-all"><span class="list-io-row-left"><input type="checkbox" id="list-io-select-all-chk" class="list-io-check"' +
         (allChecked ? " checked" : "") +
         ' onchange="app.toggleListIoSelectAll(this)"><span>Select All</span></span><span class="list-io-count">' +
-        countText +
+        countLabel +
         "</span></label>",
-    );
-    h.push('<div class="list-io-list">');
-    for (let i = 0; i < lists.length; i++) {
-      const l = lists[i];
-      const meta = getRowMeta(l);
-      const cntLabel = this._pl(l.items ? l.items.length : 0);
+      '<div class="list-io-list">',
+    ];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
       h.push(
         '<div class="list-io-row" onclick="app.toggleListIoRowClick(event, this)"><div class="list-io-row-left"><input type="checkbox" class="list-io-check list-io-item-check" data-io-idx="' +
           i +
           '"' +
-          (meta.checked ? " checked" : "") +
+          (r.checked ? " checked" : "") +
           ' onchange="app.syncListIoSelectAll()"><span class="list-io-name">' +
-          this.escListHtml(l.name) +
+          this.escListHtml(r.name) +
           '</span></div><div class="list-io-meta">' +
-          (meta.badge || "") +
+          (r.badge || "") +
           '<span class="list-io-count">' +
-          cntLabel +
+          r.cntLabel +
           "</span></div></div>",
       );
     }
     h.push("</div>");
     const footerHtml =
-      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="app.closeListIoModal()">Cancel</button>' +
-      '<button type="button" class="btn-primary" style="padding:10px 18px;border-radius:10px;" onclick="' +
-      actionFn +
-      '">' +
-      actionLabel +
-      "</button>";
+      this._ioBtn("Cancel", "app.closeListIoModal()") +
+      this._ioBtn(actionLabel, "app." + actionFn + "()");
     this.openListIoModal(title, h.join(""), footerHtml);
   },
   openCustomExportModal: function () {
@@ -4851,16 +4977,19 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
       return;
     }
     this._listIoExportables = exportables;
-    const allChecked = exportables.every((l) => l.items.length > 0);
+    const rows = exportables.map((l) => ({
+      name: l.name,
+      checked: l.items.length > 0,
+      cntLabel: this._pl(l.items.length),
+    }));
     this._openListChecklistModal(
       "Export Lists",
       "Select lists to export as JSON.",
-      exportables,
-      allChecked,
       exportables.length + " lists",
+      exportables.every((l) => l.items.length > 0),
+      rows,
       "Export",
-      "app.confirmCustomExport()",
-      (l) => ({ checked: l.items.length > 0 }),
+      "confirmCustomExport",
     );
   },
   getSelectedListIoItems: function (pool) {
@@ -4910,21 +5039,22 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
   },
   openCustomImportModal: function (lists) {
     this._listIoImportables = lists;
-    const countText = this._pl(lists.length, "list");
+    const rows = lists.map((l) => ({
+      name: l.name,
+      checked: true,
+      badge: this.findExistingCustomMatch(l)
+        ? '<span class="list-io-badge">Exists</span>'
+        : "",
+      cntLabel: this._pl(l.items ? l.items.length : 0),
+    }));
     this._openListChecklistModal(
       "Import Lists",
       "Select lists from this file to import.",
-      lists,
+      this._pl(lists.length, "list"),
       true,
-      countText,
+      rows,
       "Import",
-      "app.confirmCustomImport()",
-      (l) => ({
-        checked: true,
-        badge: this.findExistingCustomMatch(l)
-          ? '<span class="list-io-badge">Exists</span>'
-          : "",
-      }),
+      "confirmCustomImport",
     );
   },
   confirmCustomImport: function () {
@@ -4985,12 +5115,9 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
         if (typeof this.updateWatchedBtnUI === "function" && this.currentShow)
           this.updateWatchedBtnUI();
       }
-      this.$storeSet("sh_custom_lists", this.customLists);
       this.renderCustomListHub();
-      this.renderMyListHub();
-      this.syncAllCardStars();
       this.closeListIoModal();
-      this.showToast(
+      this.saveCustomLists(
         "Imported " +
           this._pl(selected.length, "list") +
           " (" +
@@ -4998,38 +5125,19 @@ ${actRow("Reset User Data", "Permanently erases all saved preferences, custom li
           " titles).",
       );
     };
-    if (conflictingNames.length > 0) {
-      const msg =
-        "Existing list" +
+    this._promptListConflict(
+      conflictingNames.length > 0,
+      "Merge or Replace?",
+      "Existing list" +
         (conflictingNames.length === 1 ? "" : "s") +
         " (" +
         conflictingNames.join(", ") +
-        ") differ from the imported file.";
-      this.openListConflictModal(
-        "Merge or Replace?",
-        msg,
-        () => executeImport("merge"),
-        () => executeImport("replace"),
-      );
-    } else {
-      executeImport("replace");
-    }
+        ") differ from the imported file.",
+      executeImport,
+    );
   },
 });
 window.app = app;
-window.__androidImportResult = function (jsonStr) {
-  if (window.app && typeof window.app.processImportedJsonText === "function") {
-    window.app.processImportedJsonText(
-      jsonStr,
-      window.app._pendingImportScope || "bookmark",
-    );
-  }
-};
-window.__androidExportResult = function (ok, msg) {
-  if (window.app && typeof window.app.showToast === "function" && msg) {
-    window.app.showToast(msg);
-  }
-};
 document.addEventListener("DOMContentLoaded", () => {
   [
     "renderFilterBars",
