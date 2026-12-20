@@ -646,7 +646,7 @@ class MainActivity : AppCompatActivity() {
                             WebResourceResponse("image/png", "UTF-8", ByteArrayInputStream(transparent1x1Png))
                         }
                         secDest == "iframe" || secDest == "frame" || secDest == "document" || acceptHeader.contains("text/html") -> {
-                            WebResourceResponse("text/html", "UTF-8", ByteArrayInputStream("<!DOCTYPE html><html><head><style>html,body{background:transparent!important;margin:0;padding:0;width:0;height:0;overflow:hidden;pointer-events:none;}</style></head><body></body></html>".toByteArray()))
+                            WebResourceResponse("text/html", "UTF-8", ByteArrayInputStream("<!DOCTYPE html><html><head><style>html,body{background:transparent!important;margin:0;padding:0;overflow:hidden;pointer-events:none;}</style><script>try{if(window.parent&&window.parent!==window)window.parent.postMessage('__ta_bf','*');}catch(e){}</script></head><body></body></html>".toByteArray()))
                         }
                         else -> {
                             WebResourceResponse("application/json", "UTF-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream("{}".toByteArray()))
@@ -867,6 +867,326 @@ if (window.__appUniversalHook) return;
                 }, true);
 
                 var isMainApp = (window.location.hostname === 'app.local');
+
+                // Stealth Anti-Overlay & Anti-Popunder Shield for third-party embed frames
+                if (adBlockOn && !isMainApp) {
+                    try {
+                        var origFnToStr = Function.prototype.toString;
+                        var spoofedFns = new WeakMap();
+                        var maskFn = function(fn, nativeName) {
+                            spoofedFns.set(fn, 'function ' + nativeName + '() { [native code] }');
+                            return fn;
+                        };
+                        var wrappedToStr = ({ toString() {
+                            if (spoofedFns.has(this)) return spoofedFns.get(this);
+                            return origFnToStr.call(this);
+                        } }).toString;
+                        spoofedFns.set(wrappedToStr, 'function toString() { [native code] }');
+                        Object.defineProperty(Function.prototype, 'toString', {
+                            value: wrappedToStr,
+                            writable: true,
+                            configurable: true
+                        });
+
+                        var noop = function() {};
+                        var makeFakeWin = function(u) {
+                            var loc = { href: String(u || 'about:blank'), assign: noop, replace: noop, reload: noop };
+                            var doc = { write: noop, writeln: noop, open: noop, close: noop, body: {}, documentElement: {} };
+                            return {
+                                closed: false,
+                                opener: window,
+                                parent: window,
+                                top: window,
+                                length: 0,
+                                name: '',
+                                focus: noop,
+                                blur: noop,
+                                close: noop,
+                                postMessage: noop,
+                                moveTo: noop,
+                                moveBy: noop,
+                                resizeTo: noop,
+                                resizeBy: noop,
+                                scrollTo: noop,
+                                location: loc,
+                                document: doc
+                            };
+                        };
+
+                        var fakeOpen = maskFn(({ open(url) {
+                            return makeFakeWin(url);
+                        } }).open, 'open');
+                        Object.defineProperty(window, 'open', {
+                            value: fakeOpen,
+                            writable: true,
+                            configurable: true
+                        });
+
+                        var origAnchorClick = HTMLAnchorElement.prototype.click;
+                        var safeAnchorClick = maskFn(({ click() {
+                            try {
+                                var tgt = (this.getAttribute && this.getAttribute('target')) || this.target || '';
+                                var href = (this.getAttribute && this.getAttribute('href')) || '';
+                                if (tgt === '_blank' || (href && /^https?:\/\//i.test(href) && href.indexOf(window.location.origin) !== 0)) {
+                                    return;
+                                }
+                            } catch(err) {}
+                            return origAnchorClick.apply(this, arguments);
+                        } }).click, 'click');
+                        Object.defineProperty(HTMLAnchorElement.prototype, 'click', {
+                            value: safeAnchorClick,
+                            writable: true,
+                            configurable: true
+                        });
+                    } catch(err) {}
+
+                    try {
+                        var passedEls = new WeakSet();
+                        var adTrapClassRe = /(?:^|[\s_-])(popunder|popup-ad|ad-overlay|ad-shield|click-catcher)(?:$|[\s_-])/i;
+                        var playerClassRe = /(?:^|[\s_-])(jw|vjs|plyr|art|dplayer|xgplayer|flowplayer|clappr|videojs|shaka|media-controls|controls|seek|volume|progress|fullscreen|caption|subtitle|quality|settings|play-btn|big-play)(?:$|[\s_-])/i;
+                        var skipTags = { HTML: 1, BODY: 1, HEAD: 1, VIDEO: 1, AUDIO: 1, CANVAS: 1, BUTTON: 1, INPUT: 1, SELECT: 1, TEXTAREA: 1, LABEL: 1, SVG: 1, PATH: 1, IMG: 1, SOURCE: 1, TRACK: 1 };
+
+                        var hasPlayerSemantics = function(el) {
+                            if (!el || el.nodeType !== 1) return true;
+                            if (skipTags[el.tagName]) return true;
+                            if (el.shadowRoot) return true;
+                            var role = el.getAttribute && el.getAttribute('role');
+                            if (role === 'button' || role === 'slider' || role === 'menuitem' || role === 'progressbar') return true;
+                            var cls = typeof el.className === 'string' ? el.className : '';
+                            var id = el.id || '';
+                            if (!adTrapClassRe.test(cls) && !adTrapClassRe.test(id)) {
+                                if (playerClassRe.test(cls) || playerClassRe.test(id)) return true;
+                            }
+                            if (el.querySelector && el.querySelector('video, canvas, button, input, select, [role="button"], [role="slider"]')) return true;
+                            if (el.querySelector) {
+                                var subFrames = el.querySelectorAll('iframe');
+                                for (var i = 0; i < subFrames.length; i++) {
+                                    var sf = subFrames[i];
+                                    if (!passedEls.has(sf)) {
+                                        var sSrc = (sf.getAttribute && sf.getAttribute('src')) || '';
+                                        if (sSrc && sSrc !== 'about:blank' && sSrc.indexOf('javascript:') !== 0) return true;
+                                    }
+                                }
+                            }
+                            return false;
+                        };
+
+                        var getActiveMediaTarget = function() {
+                            var vid = document.querySelector('video');
+                            if (vid) return vid;
+                            var frames = document.querySelectorAll('iframe');
+                            for (var i = 0; i < frames.length; i++) {
+                                var f = frames[i];
+                                if (passedEls.has(f)) continue;
+                                var fr = f.getBoundingClientRect();
+                                if (fr.width >= 150 && fr.height >= 100) return f;
+                            }
+                            return null;
+                        };
+
+                        var isClickShield = function(el) {
+                            if (!el || el.nodeType !== 1 || passedEls.has(el)) return false;
+                            if (hasPlayerSemantics(el)) return false;
+                            var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+                            var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+                            if (vw < 40 || vh < 40) return false;
+                            var cs = window.getComputedStyle(el);
+                            if (!cs || cs.pointerEvents === 'none' || cs.display === 'none') return false;
+                            var pos = cs.position;
+                            if (pos !== 'fixed' && pos !== 'absolute' && pos !== 'sticky') return false;
+                            var rect = el.getBoundingClientRect();
+                            if (rect.width < vw * 0.45 || rect.height < vh * 0.45) return false;
+                            var z = parseInt(cs.zIndex, 10);
+                            var op = parseFloat(cs.opacity);
+                            var bg = cs.backgroundColor || '';
+                            var bgImg = cs.backgroundImage || 'none';
+                            var isTransparentBg = (bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || bg === 'rgba(0,0,0,0)') && bgImg === 'none';
+                            var isHiddenOpacity = !isNaN(op) && op <= 0.05;
+                            var isBlankAnchor = el.tagName === 'A' && (((el.getAttribute && el.getAttribute('target')) === '_blank') || isTransparentBg || isHiddenOpacity);
+                            var txt = (el.innerText || '').trim();
+                            var hasVisibleIcon = false;
+                            if (el.querySelector) {
+                                var icons = el.querySelectorAll('svg, img, i');
+                                for (var i = 0; i < icons.length; i++) {
+                                    var ir = icons[i].getBoundingClientRect();
+                                    if (ir.width > 4 && ir.height > 4) { hasVisibleIcon = true; break; }
+                                }
+                            }
+                            if (el.tagName === 'IFRAME') {
+                                if (isHiddenOpacity) return true;
+                                var fSrc = (el.getAttribute && el.getAttribute('src')) || '';
+                                var isBlankFrame = !fSrc || fSrc === 'about:blank' || fSrc.indexOf('javascript:') === 0;
+                                if (isBlankFrame && !isNaN(z) && z >= 999) {
+                                    var targetBehind = getActiveMediaTarget();
+                                    if (targetBehind && targetBehind !== el) return true;
+                                }
+                                return false;
+                            }
+                            if (isBlankAnchor) return true;
+                            if (isHiddenOpacity && !hasVisibleIcon && txt.length === 0) return true;
+                            if (isTransparentBg && !hasVisibleIcon && txt.length === 0) {
+                                var mediaTarget = getActiveMediaTarget();
+                                if (mediaTarget && !el.contains(mediaTarget)) {
+                                    if ((!isNaN(z) && z >= 50) || el.parentElement === document.body || el.parentElement === document.documentElement) {
+                                        return true;
+                                    }
+                                }
+                                if (!isNaN(z) && z >= 99999 && el.children && el.children.length <= 1) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        };
+
+                        var trackedPassed = [];
+                        var neutralizeShield = function(el) {
+                            if (!el || passedEls.has(el)) return;
+                            passedEls.add(el);
+                            trackedPassed.push(el);
+                            try {
+                                el.style.setProperty('pointer-events', 'none', 'important');
+                                if (el.tagName === 'IFRAME') {
+                                    el.style.setProperty('background', 'transparent', 'important');
+                                }
+                            } catch(err) {}
+                        };
+
+                        var restoreFalsePositives = function() {
+                            for (var i = trackedPassed.length - 1; i >= 0; i--) {
+                                var el = trackedPassed[i];
+                                if (!el || !el.isConnected) {
+                                    trackedPassed.splice(i, 1);
+                                    continue;
+                                }
+                                if (el.tagName !== 'IFRAME' && hasPlayerSemantics(el)) {
+                                    passedEls.delete(el);
+                                    trackedPassed.splice(i, 1);
+                                    try { el.style.removeProperty('pointer-events'); } catch(err) {}
+                                }
+                            }
+                        };
+
+                        var sweepShields = function(root) {
+                            restoreFalsePositives();
+                            var scope = root && root.querySelectorAll ? root : document;
+                            if (!scope || !scope.querySelectorAll) return;
+                            var nodes = scope.querySelectorAll('div, a, span, section, aside, ins, iframe');
+                            for (var i = 0; i < nodes.length; i++) {
+                                if (isClickShield(nodes[i])) neutralizeShield(nodes[i]);
+                            }
+                        };
+
+                        var peelAtPoint = function(x, y) {
+                            if (typeof document.elementsFromPoint !== 'function') return false;
+                            var stack = document.elementsFromPoint(x, y);
+                            var peeled = false;
+                            for (var i = 0; i < stack.length; i++) {
+                                var node = stack[i];
+                                if (node === document.documentElement || node === document.body) break;
+                                if (node.tagName === 'VIDEO') break;
+                                if (isClickShield(node)) {
+                                    neutralizeShield(node);
+                                    peeled = true;
+                                } else if (hasPlayerSemantics(node)) {
+                                    break;
+                                }
+                            }
+                            return peeled;
+                        };
+
+                        window.addEventListener('message', function(e) {
+                            if (!e || e.data !== '__ta_bf') return;
+                            try {
+                                var iframes = document.querySelectorAll('iframe');
+                                for (var i = 0; i < iframes.length; i++) {
+                                    if (iframes[i].contentWindow === e.source) {
+                                        neutralizeShield(iframes[i]);
+                                        break;
+                                    }
+                                }
+                            } catch(err) {}
+                        });
+
+                        ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(function(evName) {
+                            window.addEventListener(evName, function(e) {
+                                var cx = (e.touches && e.touches[0]) ? e.touches[0].clientX : e.clientX;
+                                var cy = (e.touches && e.touches[0]) ? e.touches[0].clientY : e.clientY;
+                                if (typeof cx !== 'number' || typeof cy !== 'number') return;
+                                var peeled = peelAtPoint(cx, cy);
+                                if (peeled) {
+                                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                                    if (e.preventDefault) e.preventDefault();
+                                    if (evName === 'click') {
+                                        try {
+                                            var under = document.elementFromPoint(cx, cy);
+                                            if (under && !isClickShield(under)) {
+                                                if (under.tagName === 'VIDEO') {
+                                                    if (under.paused) under.play().catch(noop);
+                                                    else under.pause();
+                                                } else if (typeof under.click === 'function') {
+                                                    under.click();
+                                                }
+                                            }
+                                        } catch(err) {}
+                                    }
+                                }
+                            }, { capture: true, passive: false });
+                        });
+
+                        var sweepQueued = false;
+                        var sweepTimer = null;
+                        var lastSweepAt = 0;
+                        var runSweep = function() {
+                            sweepQueued = false;
+                            sweepTimer = null;
+                            lastSweepAt = Date.now();
+                            sweepShields(document);
+                        };
+                        var scheduleSweep = function(immediate) {
+                            if (immediate) {
+                                if (sweepTimer) { clearTimeout(sweepTimer); sweepTimer = null; }
+                                if (sweepQueued) return;
+                                sweepQueued = true;
+                                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(runSweep);
+                                else setTimeout(runSweep, 16);
+                                return;
+                            }
+                            if (sweepQueued || sweepTimer) return;
+                            var elapsed = Date.now() - lastSweepAt;
+                            var delay = elapsed >= 250 ? 0 : (250 - elapsed);
+                            sweepTimer = setTimeout(runSweep, delay);
+                        };
+
+                        var startObserver = function() {
+                            runSweep();
+                            if (typeof MutationObserver === 'function' && (document.body || document.documentElement)) {
+                                var mo = new MutationObserver(function(mutations) {
+                                    var hasAdded = false;
+                                    for (var i = 0; i < mutations.length; i++) {
+                                        if (mutations[i].type === 'childList' && mutations[i].addedNodes && mutations[i].addedNodes.length > 0) {
+                                            hasAdded = true;
+                                            break;
+                                        }
+                                    }
+                                    scheduleSweep(hasAdded);
+                                });
+                                mo.observe(document.body || document.documentElement, {
+                                    childList: true,
+                                    subtree: true,
+                                    attributes: true,
+                                    attributeFilter: ['style', 'class']
+                                });
+                            }
+                            setInterval(function() { runSweep(); }, 800);
+                        };
+
+                        if (document.readyState === 'loading') {
+                            document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+                        } else {
+                            startObserver();
+                        }
+                    } catch(err) {}
+                }
                 var lastReport = 0;
                 var lastPaused = null;
                 var activeVideo = null;
