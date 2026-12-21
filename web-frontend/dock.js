@@ -464,6 +464,7 @@ Object.assign(app, {
       this.closeOptionsSheet();
       return;
     }
+    this.renderOptionsSheet("options");
     this._openHistoryModal("options-sheet-overlay", "options_sheet");
   },
   syncModalOpen() {
@@ -515,6 +516,10 @@ Object.assign(app, {
     );
   },
   openOption(target) {
+    if (target === "account") {
+      this.renderOptionsSheet(this.accountSession?.token ? "account" : "login");
+      return;
+    }
     const el = this.$g("options-sheet-overlay");
     if (el) el.classList.remove("active");
     if (["customize", "storage", "about"].includes(target)) {
@@ -703,7 +708,7 @@ Object.assign(app, {
             "release_dates,content_ratings,watch/providers,external_ids",
         });
       }
-      if (!data) return;
+      if (!data || data._apiError || !data.id) return;
       if (type === "tv" && data.type) {
         this.tvTypeCache[key] = data.type;
         const formattedType = this.formatSeriesType(data.type, "card");
@@ -826,12 +831,36 @@ Object.assign(app, {
       { passive: true },
     );
     document.addEventListener("visibilitychange", () => {
-      if (
-        document.visibilityState === "visible" &&
-        this.currentView === "home"
-      ) {
+      if (document.visibilityState === "hidden") {
+        if (this.accountSession?.token && this._syncDirty)
+          this.pushCloudSync(true);
+        return;
+      }
+      if (this.currentView === "home") {
         this.startRowAutoSlide();
         this.startHeroTimer();
+      }
+      if (
+        this.accountSession?.token &&
+        !this._syncDirty &&
+        !this._syncInFlight &&
+        Date.now() - (this._lastCloudPullTs || 0) > 2500
+      ) {
+        this.pullCloudSync(false);
+      }
+    });
+    window.addEventListener("pagehide", () => {
+      if (this.accountSession?.token && this._syncDirty)
+        this.pushCloudSync(true);
+    });
+    window.addEventListener("focus", () => {
+      if (
+        this.accountSession?.token &&
+        !this._syncDirty &&
+        !this._syncInFlight &&
+        Date.now() - (this._lastCloudPullTs || 0) > 2500
+      ) {
+        this.pullCloudSync(false);
       }
     });
     window.addEventListener("orientationchange", () => {
@@ -1119,6 +1148,8 @@ Object.assign(app, {
     this.fetchCountries();
     this.fetchLanguages();
     this.parseUrlOnLoad();
+    this.accountSession = this.$storeGet("sh_account_session", null);
+    if (this.accountSession?.token) this.pullCloudSync(false);
     setTimeout(() => this.hidePageReloadOverlay(), 3500);
   },
   initAndroidPromoBanner: async function () {},
@@ -1552,6 +1583,14 @@ Object.assign(app, {
         m: "Reset everything? This will permanently erase all saved preferences, custom lists, watch history, and caches, returning the app to its default state.",
         fn: () => app.clearBrowserAndAppCaches(true),
       },
+      delete_account_data: {
+        m: "Delete all synced account data? This will erase your Watch History, My List, Custom Lists, and Blocklist across all logged-in devices.",
+        fn: () => app.executeDeleteAccountData(),
+      },
+      delete_account: {
+        m: "Permanently delete your account? This cannot be undone.",
+        fn: () => app.executeDeleteAccount(),
+      },
     }[type];
     if (!cfg) return;
     msg.innerText = cfg.m;
@@ -1862,6 +1901,7 @@ Object.assign(app, {
     if (isSpecial) item.is_special = true;
     if (hybridSeason !== null && hybridSeason !== undefined)
       item.last_hybrid_season = hybridSeason;
+    item.watchedAt = Date.now();
     h.unshift(item);
     this.setHistory(h.slice(0, 100));
   },
@@ -4021,9 +4061,848 @@ Object.assign(app, {
       if (uiFn) this[uiFn]();
     });
   },
-  renderOptionsSheet: function () {
+  _setSheetTitle: function (title, backMode = null) {
+    const hdr = document.querySelector("#options-sheet .sheet-title");
+    if (!hdr) return;
+    if (backMode) {
+      hdr.innerHTML =
+        '<div class="sheet-title-wrap"><button type="button" class="acct-back-btn" onclick="app.renderOptionsSheet(\'' +
+        backMode +
+        "')\">" +
+        EXPAND_LEFT_SVG(18, 18) +
+        "</button><span>" +
+        title +
+        "</span></div>";
+    } else {
+      hdr.textContent = title;
+    }
+  },
+  _acctRpc: async function (fn, body = {}, keepalive = false) {
+    return { error: "Cloud sync is disabled." };
+  },
+  _stableJson: function (val) {
+    if (val === null || typeof val !== "object") return JSON.stringify(val);
+    if (Array.isArray(val))
+      return "[" + val.map((v) => this._stableJson(v)).join(",") + "]";
+    const keys = Object.keys(val).sort();
+    const parts = [];
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (val[k] !== undefined)
+        parts.push(JSON.stringify(k) + ":" + this._stableJson(val[k]));
+    }
+    return "{" + parts.join(",") + "}";
+  },
+  _normalizeSyncData: function (data) {
+    const d = data && typeof data === "object" ? data : {};
+    return {
+      mySavedList:
+        d.mySavedList &&
+        typeof d.mySavedList === "object" &&
+        !Array.isArray(d.mySavedList)
+          ? d.mySavedList
+          : {},
+      sh_watched_list:
+        d.sh_watched_list &&
+        typeof d.sh_watched_list === "object" &&
+        !Array.isArray(d.sh_watched_list)
+          ? d.sh_watched_list
+          : {},
+      sh_custom_lists: Array.isArray(d.sh_custom_lists)
+        ? d.sh_custom_lists
+        : [],
+      sh_history: Array.isArray(d.sh_history) ? d.sh_history.slice(0, 100) : [],
+      sh_blocklist: Array.isArray(d.sh_blocklist) ? d.sh_blocklist : [],
+      sh_cat_blocklist: Array.isArray(d.sh_cat_blocklist)
+        ? d.sh_cat_blocklist
+        : [],
+    };
+  },
+  _handleExpiredSession: function () {
+    clearTimeout(this._syncTimer);
+    this._syncTimer = null;
+    this._syncDirty = false;
+    this._syncInFlight = false;
+    this._syncRev = (this._syncRev || 0) + 1;
+    this._lastCloudDataJson = "";
+    this.accountSession = null;
+    this.$storeRemove("sh_account_session");
+    this.showToast("Session expired. Please sign in again.", true);
+  },
+  _buildSyncPayload: function () {
+    const hist = Array.isArray(this.getHistory())
+      ? this.getHistory().slice(0, 100)
+      : [];
+    return {
+      mySavedList: this.myList || {},
+      sh_watched_list: this.watchedList || {},
+      sh_custom_lists: Array.isArray(this.customLists) ? this.customLists : [],
+      sh_history: hist,
+      sh_blocklist: Array.isArray(this.blocklist) ? this.blocklist : [],
+      sh_cat_blocklist: Array.isArray(this.catBlocklist)
+        ? this.catBlocklist
+        : [],
+    };
+  },
+  _mergeSyncData: function (cloud, local) {
+    const c = cloud && typeof cloud === "object" ? cloud : {};
+    const l = local && typeof local === "object" ? local : {};
+    const mergedBookmarks = Object.assign(
+      {},
+      l.mySavedList || {},
+      c.mySavedList || {},
+    );
+    const mergedWatched = Object.assign(
+      {},
+      l.sh_watched_list || {},
+      c.sh_watched_list || {},
+    );
+    const cLists = Array.isArray(c.sh_custom_lists) ? c.sh_custom_lists : [];
+    const lLists = Array.isArray(l.sh_custom_lists) ? l.sh_custom_lists : [];
+    const listKeys = new Set(
+      cLists.map((x) => String(x?.id || x?.name || "").toLowerCase()),
+    );
+    const mergedCustom = cLists.concat(
+      lLists.filter(
+        (x) => x && !listKeys.has(String(x.id || x.name || "").toLowerCase()),
+      ),
+    );
+    const cHist = Array.isArray(c.sh_history) ? c.sh_history : [];
+    const lHist = Array.isArray(l.sh_history) ? l.sh_history : [];
+    const hMap = new Map();
+    const hOrder = new Map();
+    let hSeq = 0;
+    cHist.forEach((x) => {
+      if (!x || !x.id) return;
+      const k = String(x.id);
+      if (!hMap.has(k)) {
+        hMap.set(k, x);
+        hOrder.set(k, hSeq++);
+      } else if (
+        (Number(x.watchedAt) || 0) > (Number(hMap.get(k).watchedAt) || 0)
+      )
+        hMap.set(k, x);
+    });
+    lHist.forEach((x) => {
+      if (!x || !x.id) return;
+      const k = String(x.id);
+      if (!hMap.has(k)) {
+        hMap.set(k, x);
+        hOrder.set(k, hSeq++);
+      } else if (
+        (Number(x.watchedAt) || 0) > (Number(hMap.get(k).watchedAt) || 0)
+      )
+        hMap.set(k, x);
+    });
+    const mergedHist = Array.from(hMap.entries())
+      .sort((a, b) => {
+        const ta = Number(a[1].watchedAt) || 0;
+        const tb = Number(b[1].watchedAt) || 0;
+        if (ta !== tb) return tb - ta;
+        return (hOrder.get(a[0]) || 0) - (hOrder.get(b[0]) || 0);
+      })
+      .map((e) => e[1])
+      .slice(0, 100);
+    const cBlk = Array.isArray(c.sh_blocklist) ? c.sh_blocklist : [];
+    const lBlk = Array.isArray(l.sh_blocklist) ? l.sh_blocklist : [];
+    const bKeys = new Set(
+      cBlk.map((x) => String(x?.id || "") + "_" + (x?.type || "")),
+    );
+    const mergedBlk = cBlk.concat(
+      lBlk.filter(
+        (x) => x && !bKeys.has(String(x.id || "") + "_" + (x.type || "")),
+      ),
+    );
+    const cCat = Array.isArray(c.sh_cat_blocklist) ? c.sh_cat_blocklist : [];
+    const lCat = Array.isArray(l.sh_cat_blocklist) ? l.sh_cat_blocklist : [];
+    const mergedCat = cCat.concat(
+      lCat.filter(
+        (r) => r && !cCat.some((cr) => this.isSameCatBlockRule(cr, r)),
+      ),
+    );
+    return {
+      mySavedList: mergedBookmarks,
+      sh_watched_list: mergedWatched,
+      sh_custom_lists: mergedCustom,
+      sh_history: mergedHist,
+      sh_blocklist: mergedBlk,
+      sh_cat_blocklist: mergedCat,
+    };
+  },
+  _applySyncData: function (data) {
+    const d = this._normalizeSyncData(data);
+    const prev = this._normalizeSyncData(this._buildSyncPayload());
+    const bmChanged =
+      this._stableJson(d.mySavedList) !== this._stableJson(prev.mySavedList);
+    const waChanged =
+      this._stableJson(d.sh_watched_list) !==
+      this._stableJson(prev.sh_watched_list);
+    const clChanged =
+      this._stableJson(d.sh_custom_lists) !==
+      this._stableJson(prev.sh_custom_lists);
+    const histChanged =
+      this._stableJson(d.sh_history) !== this._stableJson(prev.sh_history);
+    const blkChanged =
+      this._stableJson(d.sh_blocklist) !==
+        this._stableJson(prev.sh_blocklist) ||
+      this._stableJson(d.sh_cat_blocklist) !==
+        this._stableJson(prev.sh_cat_blocklist);
+    if (!bmChanged && !waChanged && !clChanged && !histChanged && !blkChanged)
+      return;
+    this._isApplyingCloudSync = true;
+    try {
+      this.myList = d.mySavedList;
+      this.watchedList = d.sh_watched_list;
+      this.customLists = d.sh_custom_lists;
+      this.blocklist = d.sh_blocklist;
+      this.catBlocklist = d.sh_cat_blocklist;
+      if (bmChanged) this.$storeSet("mySavedList", this.myList);
+      if (waChanged) this.$storeSet("sh_watched_list", this.watchedList);
+      if (clChanged) this.$storeSet("sh_custom_lists", this.customLists);
+      if (blkChanged) {
+        this.$storeSet("sh_blocklist", this.blocklist);
+        this.$storeSet("sh_cat_blocklist", this.catBlocklist);
+      }
+      if (histChanged) this.$storeSet("sh_history", d.sh_history);
+    } finally {
+      this._isApplyingCloudSync = false;
+    }
+    if ((bmChanged || clChanged) && typeof this.syncAllCardStars === "function")
+      this.syncAllCardStars();
+    if (this.currentView === "home") {
+      if (histChanged && typeof this.updateContinueWatching === "function")
+        this.updateContinueWatching();
+      if (
+        (bmChanged || clChanged || histChanged) &&
+        typeof this.syncHeroActions === "function"
+      )
+        this.syncHeroActions();
+    } else if (
+      this.currentView === "history" &&
+      histChanged &&
+      typeof this.loadHistoryView === "function"
+    )
+      this.loadHistoryView("watch");
+    else if (
+      this.currentView === "blocklist" &&
+      blkChanged &&
+      typeof this.loadBlockList === "function"
+    )
+      this.loadBlockList();
+    else if (
+      this.currentView === "markedaswatched" &&
+      waChanged &&
+      typeof this.loadMarkedAsWatch === "function"
+    )
+      this.loadMarkedAsWatch();
+    else if (
+      this.currentView === "mylist" &&
+      (bmChanged || clChanged || waChanged) &&
+      typeof this.openMyListSub === "function"
+    )
+      this.openMyListSub(
+        this.myListSub || "hub",
+        this.activeCustomListId || null,
+        false,
+      );
+  },
+  scheduleCloudSync: function () {
+    if (!this.accountSession?.token || this._isApplyingCloudSync) return;
+    this._syncDirty = true;
+    this._syncRev = (this._syncRev || 0) + 1;
+    clearTimeout(this._syncTimer);
+    this._syncTimer = setTimeout(() => {
+      this._syncTimer = null;
+      this.pushCloudSync();
+    }, 600);
+  },
+  pushCloudSync: async function (keepalive = false) {
+    if (!this.accountSession?.token) return;
+    clearTimeout(this._syncTimer);
+    this._syncTimer = null;
+    if (this._syncInFlight) {
+      this._syncDirty = true;
+      return;
+    }
+    const rev = this._syncRev || 0;
+    const payload = this._normalizeSyncData(this._buildSyncPayload());
+    const payloadJson = this._stableJson(payload);
+    this._syncInFlight = true;
+    this._syncDirty = false;
+    try {
+      const res = await this._acctRpc(
+        "strim_save_sync",
+        { p_token: this.accountSession.token, p_data: payload },
+        keepalive,
+      );
+      if (res && res.error) {
+        if (/session expired/i.test(res.error)) {
+          this._handleExpiredSession();
+          return;
+        }
+        this._syncDirty = true;
+        return;
+      }
+      this._lastCloudDataJson = payloadJson;
+      this._lastCloudPullTs = Date.now();
+    } finally {
+      this._syncInFlight = false;
+    }
+    if ((this._syncRev || 0) !== rev || this._syncDirty)
+      this.scheduleCloudSync();
+  },
+  pullCloudSync: async function (mergeLocal = false) {
+    if (!this.accountSession?.token || this._pullInFlight) return;
+    if (!mergeLocal && (this._syncDirty || this._syncInFlight)) {
+      this.pushCloudSync();
+      return;
+    }
+    const startRev = this._syncRev || 0;
+    this._pullInFlight = true;
+    this._lastCloudPullTs = Date.now();
+    try {
+      const res = await this._acctRpc("strim_get_sync", {
+        p_token: this.accountSession.token,
+      });
+      if (!res) return;
+      if (res.error) {
+        if (/session expired/i.test(res.error)) this._handleExpiredSession();
+        return;
+      }
+      if (res.username && res.username !== this.accountSession.username) {
+        this.accountSession.username = res.username;
+        this.$storeSet("sh_account_session", this.accountSession);
+      }
+      if (
+        !mergeLocal &&
+        ((this._syncRev || 0) !== startRev ||
+          this._syncDirty ||
+          this._syncInFlight)
+      )
+        return;
+      const hasCloudKeys = Boolean(
+        res.data &&
+        typeof res.data === "object" &&
+        Object.keys(res.data).length > 0,
+      );
+      const cloudData = this._normalizeSyncData(res.data);
+      const cloudJson = this._stableJson(cloudData);
+      const localData = this._normalizeSyncData(this._buildSyncPayload());
+      const localJson = this._stableJson(localData);
+      if (mergeLocal) {
+        const merged = this._normalizeSyncData(
+          this._mergeSyncData(cloudData, localData),
+        );
+        const mergedJson = this._stableJson(merged);
+        this._lastCloudDataJson = cloudJson;
+        if (mergedJson !== localJson) this._applySyncData(merged);
+        if (mergedJson !== cloudJson) await this.pushCloudSync();
+      } else if (hasCloudKeys) {
+        this._lastCloudDataJson = cloudJson;
+        if (cloudJson !== localJson) this._applySyncData(cloudData);
+      }
+    } finally {
+      this._pullInFlight = false;
+    }
+  },
+  _validAcctUsername: function (u) {
+    return /^[A-Za-z0-9_.-]{3,24}$/.test(String(u || ""));
+  },
+  _acctSecQuestionsHtml: function (id, selected = "") {
+    const qs = [
+      ["color", "What is your favorite color?"],
+      ["food", "What is your favorite food?"],
+      ["animal", "What is your favorite animal?"],
+    ];
+    let opts =
+      '<option value=""' +
+      (selected ? "" : " selected") +
+      " disabled>Select a security question</option>";
+    for (let i = 0; i < qs.length; i++) {
+      opts +=
+        '<option value="' +
+        qs[i][0] +
+        '"' +
+        (selected === qs[i][0] ? " selected" : "") +
+        ">" +
+        qs[i][1] +
+        "</option>";
+    }
+    return (
+      '<select id="' +
+      id +
+      '" class="acct-input acct-select">' +
+      opts +
+      "</select>"
+    );
+  },
+  _applyLoginSession: function (res, toastHtml, nextSheet = "account") {
+    this.accountSession = {
+      token: res.token,
+      username: res.username,
+      avatar: res.avatar || "",
+    };
+    this.$storeSet("sh_account_session", this.accountSession);
+    this.showToast(toastHtml, true);
+    this.renderOptionsSheet(nextSheet);
+    const cloudData = this._normalizeSyncData(res.data);
+    const cloudJson = this._stableJson(cloudData);
+    const localData = this._normalizeSyncData(this._buildSyncPayload());
+    const localJson = this._stableJson(localData);
+    const merged = this._normalizeSyncData(
+      this._mergeSyncData(cloudData, localData),
+    );
+    const mergedJson = this._stableJson(merged);
+    this._lastCloudDataJson = cloudJson;
+    this._lastCloudPullTs = Date.now();
+    this._syncDirty = false;
+    if (mergedJson !== localJson) this._applySyncData(merged);
+    if (mergedJson !== cloudJson) this.pushCloudSync();
+  },
+  _countSyncItems: function (d) {
+    const x = this._normalizeSyncData(d);
+    const customCount = x.sh_custom_lists.reduce(
+      (s, cl) => s + Object.keys((cl && cl.items) || {}).length,
+      0,
+    );
+    return (
+      Object.keys(x.mySavedList).length +
+      Object.keys(x.sh_watched_list).length +
+      customCount +
+      x.sh_history.length +
+      x.sh_blocklist.length +
+      x.sh_cat_blocklist.length
+    );
+  },
+  submitAccountAuth: async function (mode) {
+    const uInp = this.$g("acct-username");
+    const pInp = this.$g("acct-password");
+    const cInp = this.$g("acct-password-confirm");
+    const btn = this.$g("acct-submit-btn");
+    const username = uInp ? uInp.value : "";
+    const password = pInp ? pInp.value : "";
+    const confirmPw = cInp ? cInp.value : "";
+    if (/\s/.test(username)) {
+      this.showToast("Username cannot contain spaces.", true);
+      return;
+    }
+    if (!this._validAcctUsername(username)) {
+      this.showToast(
+        "Username must be 3-24 chars (letters, numbers, _ . -).",
+        true,
+      );
+      return;
+    }
+    if (!password || password.length < 4) {
+      this.showToast("Password must be at least 4 characters.", true);
+      return;
+    }
+    if (mode === "signup" && password !== confirmPw) {
+      this.showToast("Passwords do not match.", true);
+      return;
+    }
+    if (btn) btn.disabled = true;
+    const rpcFn = mode === "signup" ? "strim_signup" : "strim_login";
+    const res = await this._acctRpc(rpcFn, {
+      p_username: username,
+      p_password: password,
+    });
+    if (btn) btn.disabled = false;
+    if (!res || res.error) {
+      this.showToast((res && res.error) || "Authentication failed.", true);
+      return;
+    }
+    if (mode === "signup") {
+      this._applyLoginSession(res, "Account created.", "recovery_setup");
+    } else {
+      this._applyLoginSession(
+        res,
+        '<span class="toast-title">Signed in as</span> <strong>' +
+          this.escListHtml(res.username) +
+          "</strong>",
+        "account",
+      );
+    }
+  },
+  submitRecoverySetup: async function (origin) {
+    const qEl = this.$g("acct-sec-q");
+    const aEl = this.$g("acct-sec-a");
+    const btn = this.$g("acct-sec-save-btn");
+    const q = qEl ? qEl.value : "";
+    const a = aEl ? aEl.value.trim() : "";
+    if (!q) {
+      this.showToast("Please select a security question.", true);
+      return;
+    }
+    if (!a) {
+      this.showToast("Please enter an answer.", true);
+      return;
+    }
+    if (!this.accountSession?.token) {
+      this.renderOptionsSheet("login");
+      return;
+    }
+    if (btn) btn.disabled = true;
+    const res = await this._acctRpc("strim_set_recovery", {
+      p_token: this.accountSession.token,
+      p_question: q,
+      p_answer: a,
+    });
+    if (btn) btn.disabled = false;
+    if (!res || res.error) {
+      if (res && /session expired/i.test(res.error)) {
+        this._handleExpiredSession();
+        this.renderOptionsSheet("login");
+        return;
+      }
+      this.showToast(
+        (res && res.error) || "Failed to save security question.",
+        true,
+      );
+      return;
+    }
+    this.showToast("Security question saved.", true);
+    this.renderOptionsSheet(
+      origin === "post_signup" ? "account" : "account_settings",
+    );
+  },
+  verifyForgotPassword: async function () {
+    const uEl = this.$g("acct-fp-user");
+    const qEl = this.$g("acct-fp-q");
+    const aEl = this.$g("acct-fp-a");
+    const btn = this.$g("acct-fp-verify-btn");
+    const username = uEl ? uEl.value : "";
+    const q = qEl ? qEl.value : "";
+    const a = aEl ? aEl.value.trim() : "";
+    if (/\s/.test(username)) {
+      this.showToast("Username cannot contain spaces.", true);
+      return;
+    }
+    if (!this._validAcctUsername(username)) {
+      this.showToast("Enter a valid username.", true);
+      return;
+    }
+    if (!q) {
+      this.showToast("Please select a security question.", true);
+      return;
+    }
+    if (!a) {
+      this.showToast("Please enter an answer.", true);
+      return;
+    }
+    if (btn) btn.disabled = true;
+    const res = await this._acctRpc("strim_verify_recovery", {
+      p_username: username,
+      p_question: q,
+      p_answer: a,
+    });
+    if (btn) btn.disabled = false;
+    if (!res || res.error || !res.reset_token) {
+      this.showToast((res && res.error) || "Verification failed.", true);
+      return;
+    }
+    this._acctResetToken = res.reset_token;
+    const wrap = this.$g("acct-fp-wrap");
+    if (wrap) {
+      wrap.innerHTML =
+        '<div class="acct-tip">Verified. Enter your new password.</div>' +
+        '<div class="acct-pw-wrap"><input type="password" id="acct-fp-pw" class="acct-input" placeholder="New password" autocomplete="new-password" onkeydown="if(event.key===\'Enter\')app.submitForgotPasswordReset()"><button type="button" class="acct-pw-eye" aria-label="Toggle password visibility" onclick="app.toggleAcctPw(this,\'acct-fp-pw\')">' +
+        EYE_SVG(16, 16, true) +
+        "</button></div>" +
+        '<div class="acct-pw-wrap"><input type="password" id="acct-fp-pw-confirm" class="acct-input" placeholder="Confirm new password" autocomplete="new-password" onkeydown="if(event.key===\'Enter\')app.submitForgotPasswordReset()"><button type="button" class="acct-pw-eye" aria-label="Toggle password visibility" onclick="app.toggleAcctPw(this,\'acct-fp-pw-confirm\')">' +
+        EYE_SVG(16, 16, true) +
+        "</button></div>" +
+        '<button type="button" id="acct-fp-reset-btn" class="acct-btn" onclick="app.submitForgotPasswordReset()">Confirm</button>';
+    }
+    this.showToast("Verified. Enter your new password.", true);
+  },
+  submitForgotPasswordReset: async function () {
+    const pEl = this.$g("acct-fp-pw");
+    const cEl = this.$g("acct-fp-pw-confirm");
+    const btn = this.$g("acct-fp-reset-btn");
+    const pw = pEl ? pEl.value : "";
+    const cpw = cEl ? cEl.value : "";
+    if (!this._acctResetToken) {
+      this.showToast("Reset session expired. Please try again.", true);
+      this.renderOptionsSheet("forgot_password");
+      return;
+    }
+    if (!pw || pw.length < 4) {
+      this.showToast("Password must be at least 4 characters.", true);
+      return;
+    }
+    if (pw !== cpw) {
+      this.showToast("Passwords do not match.", true);
+      return;
+    }
+    if (btn) btn.disabled = true;
+    const res = await this._acctRpc("strim_reset_password", {
+      p_reset_token: this._acctResetToken,
+      p_new_password: pw,
+    });
+    if (btn) btn.disabled = false;
+    if (!res || res.error) {
+      this.showToast((res && res.error) || "Failed to reset password.", true);
+      return;
+    }
+    this._acctResetToken = "";
+    this._applyLoginSession(
+      res,
+      '<span class="toast-title">Password reset. Signed in as</span> <strong>' +
+        this.escListHtml(res.username) +
+        "</strong>",
+      "account",
+    );
+  },
+  submitAccountUsername: async function () {
+    const inp = this.$g("acct-new-username");
+    const btn = this.$g("acct-save-user-btn");
+    const newU = inp ? inp.value : "";
+    if (/\s/.test(newU)) {
+      this.showToast("Username cannot contain spaces.", true);
+      return;
+    }
+    if (newU === (this.accountSession?.username || "")) {
+      this.showToast("That is already your current username.", true);
+      return;
+    }
+    if (!this._validAcctUsername(newU)) {
+      this.showToast(
+        "Username must be 3-24 chars (letters, numbers, _ . -).",
+        true,
+      );
+      return;
+    }
+    if (btn) btn.disabled = true;
+    const res = await this._acctRpc("strim_update_account", {
+      p_token: this.accountSession.token,
+      p_new_username: newU,
+    });
+    if (btn) btn.disabled = false;
+    if (!res || res.error) {
+      this.showToast((res && res.error) || "Failed to update username.", true);
+      return;
+    }
+    this.accountSession.username = res.username || newU;
+    this.$storeSet("sh_account_session", this.accountSession);
+    if (inp) inp.value = "";
+    this.showToast("Username updated.", true);
+  },
+  submitAccountPassword: async function () {
+    const inp = this.$g("acct-new-password");
+    const btn = this.$g("acct-save-pw-btn");
+    const newP = inp ? inp.value : "";
+    if (!newP || newP.length < 4) {
+      this.showToast("Password must be at least 4 characters.", true);
+      return;
+    }
+    if (btn) btn.disabled = true;
+    const res = await this._acctRpc("strim_update_account", {
+      p_token: this.accountSession.token,
+      p_new_password: newP,
+    });
+    if (btn) btn.disabled = false;
+    if (!res || res.error) {
+      this.showToast((res && res.error) || "Failed to update password.", true);
+      return;
+    }
+    if (inp) inp.value = "";
+    this.showToast("Password updated.", true);
+  },
+  signOutAccount: function () {
+    clearTimeout(this._syncTimer);
+    this._syncTimer = null;
+    this._syncDirty = false;
+    this._syncRev = (this._syncRev || 0) + 1;
+    this._lastCloudDataJson = "";
+    this.accountSession = null;
+    this.$storeRemove("sh_account_session");
+    this.showToast("Signed out.", true);
+    this.renderOptionsSheet("options");
+  },
+  executeDeleteAccountData: async function () {
+    clearTimeout(this._syncTimer);
+    this._syncTimer = null;
+    this._syncDirty = false;
+    this._syncRev = (this._syncRev || 0) + 1;
+    const emptyData = {
+      mySavedList: {},
+      sh_watched_list: {},
+      sh_custom_lists: [],
+      sh_history: [],
+      sh_blocklist: [],
+      sh_cat_blocklist: [],
+    };
+    this._applySyncData(emptyData);
+    if (this.accountSession?.token) {
+      const res = await this._acctRpc("strim_save_sync", {
+        p_token: this.accountSession.token,
+        p_data: emptyData,
+      });
+      if (res && res.error && /session expired/i.test(res.error)) {
+        this._handleExpiredSession();
+        return;
+      }
+      this._lastCloudDataJson = this._stableJson(emptyData);
+      this._lastCloudPullTs = Date.now();
+    }
+    this.showToast("Account data deleted.", true);
+  },
+  executeDeleteAccount: async function () {
+    if (!this.accountSession?.token) return;
+    const res = await this._acctRpc("strim_delete_account", {
+      p_token: this.accountSession.token,
+    });
+    if (res && res.error) {
+      this.showToast(res.error, true);
+      return;
+    }
+    clearTimeout(this._syncTimer);
+    this._syncTimer = null;
+    this._syncDirty = false;
+    this._syncRev = (this._syncRev || 0) + 1;
+    this._lastCloudDataJson = "";
+    this.accountSession = null;
+    this.$storeRemove("sh_account_session");
+    this.showToast("Account deleted.", true);
+    this.renderOptionsSheet("options");
+  },
+  toggleAcctPw: function (btn, inputId) {
+    const inp = this.$g(inputId);
+    if (!inp) return;
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    if (btn) btn.innerHTML = EYE_SVG(16, 16, !show);
+  },
+  renderOptionsSheet: function (mode = "options") {
     const sl = this.$g("sheet-list");
     if (!sl) return;
+    if (mode === "login" || mode === "signup") {
+      const isSignUp = mode === "signup";
+      this._setSheetTitle(isSignUp ? "Sign up" : "Sign in", "options");
+      const submitLabel = isSignUp ? "Sign up" : "Sign in";
+      const altMode = isSignUp ? "login" : "signup";
+      const altLabel = isSignUp ? "Sign in" : "Sign up";
+      const confirmPwHtml = isSignUp
+        ? '<div class="acct-pw-wrap"><input type="password" id="acct-password-confirm" class="acct-input" placeholder="Confirm password" autocomplete="new-password" onkeydown="if(event.key===\'Enter\')app.submitAccountAuth(\'' +
+          mode +
+          '\')"><button type="button" class="acct-pw-eye" aria-label="Toggle password visibility" onclick="app.toggleAcctPw(this,\'acct-password-confirm\')">' +
+          EYE_SVG(16, 16, true) +
+          "</button></div>"
+        : "";
+      const forgotHtml = isSignUp
+        ? ""
+        : '<button type="button" class="acct-btn acct-btn-alt" onclick="app.renderOptionsSheet(\'forgot_password\')">Forgot password</button>';
+      const tipHtml = isSignUp
+        ? '<div class="acct-tip">Username is case-sensitive.</div>'
+        : "";
+      sl.innerHTML =
+        '<div class="acct-form">' +
+        '<input type="text" id="acct-username" class="acct-input" placeholder="Username" maxlength="24" autocomplete="username" oninput="this.value=this.value.replace(/\\s+/g,\'\')" onkeydown="if(event.key===\'Enter\')app.submitAccountAuth(\'' +
+        mode +
+        "')\">" +
+        '<div class="acct-pw-wrap"><input type="password" id="acct-password" class="acct-input" placeholder="Password" autocomplete="' +
+        (isSignUp ? "new-password" : "current-password") +
+        "\" onkeydown=\"if(event.key==='Enter')app.submitAccountAuth('" +
+        mode +
+        '\')"><button type="button" class="acct-pw-eye" aria-label="Toggle password visibility" onclick="app.toggleAcctPw(this,\'acct-password\')">' +
+        EYE_SVG(16, 16, true) +
+        "</button></div>" +
+        confirmPwHtml +
+        '<button type="button" id="acct-submit-btn" class="acct-btn" onclick="app.submitAccountAuth(\'' +
+        mode +
+        "')\">" +
+        submitLabel +
+        "</button>" +
+        '<button type="button" class="acct-btn acct-btn-alt" onclick="app.renderOptionsSheet(\'' +
+        altMode +
+        "')\">" +
+        altLabel +
+        "</button>" +
+        forgotHtml +
+        tipHtml +
+        "</div>";
+      return;
+    }
+    if (mode === "recovery_setup" || mode === "recovery_settings") {
+      const isPostSignup = mode === "recovery_setup";
+      this._setSheetTitle(
+        isPostSignup ? "Password Recovery" : "Security Question",
+        isPostSignup ? null : "account_settings",
+      );
+      const origin = isPostSignup ? "post_signup" : "settings";
+      const tipMsg = isPostSignup
+        ? "Optional. Choose a security question in case you forget your password."
+        : "Set or update your security question for password recovery.";
+      const btnsHtml = isPostSignup
+        ? '<div class="acct-row"><button type="button" class="acct-btn acct-btn-alt" onclick="app.renderOptionsSheet(\'account\')">Skip</button><button type="button" id="acct-sec-save-btn" class="acct-btn" onclick="app.submitRecoverySetup(\'post_signup\')">Save</button></div>'
+        : '<button type="button" id="acct-sec-save-btn" class="acct-btn" onclick="app.submitRecoverySetup(\'settings\')">Save</button>';
+      sl.innerHTML =
+        '<div class="acct-form">' +
+        '<div class="acct-tip">' +
+        tipMsg +
+        "</div>" +
+        this._acctSecQuestionsHtml("acct-sec-q") +
+        '<input type="text" id="acct-sec-a" class="acct-input" placeholder="Your answer" autocomplete="off" onkeydown="if(event.key===\'Enter\')app.submitRecoverySetup(\'' +
+        origin +
+        "')\">" +
+        btnsHtml +
+        "</div>";
+      return;
+    }
+    if (mode === "forgot_password") {
+      this._acctResetToken = "";
+      this._setSheetTitle("Forgot password", "login");
+      sl.innerHTML =
+        '<div class="acct-form" id="acct-fp-wrap">' +
+        '<input type="text" id="acct-fp-user" class="acct-input" placeholder="Username" maxlength="24" autocomplete="username" oninput="this.value=this.value.replace(/\\s+/g,\'\')" onkeydown="if(event.key===\'Enter\')app.verifyForgotPassword()">' +
+        this._acctSecQuestionsHtml("acct-fp-q") +
+        '<input type="text" id="acct-fp-a" class="acct-input" placeholder="Your answer" autocomplete="off" onkeydown="if(event.key===\'Enter\')app.verifyForgotPassword()">' +
+        '<button type="button" id="acct-fp-verify-btn" class="acct-btn" onclick="app.verifyForgotPassword()">Verify</button>' +
+        "</div>";
+      return;
+    }
+    if (mode === "account") {
+      this._setSheetTitle("Account", "options");
+      const uName = this.escListHtml(this.accountSession?.username || "");
+      sl.innerHTML =
+        '<div class="sheet-item is-static"><div class="sheet-item-icon">' +
+        PICTURE_SVG +
+        '</div><div class="sheet-item-label">' +
+        uName +
+        "</div></div>" +
+        '<div class="sheet-item" onclick="app.renderOptionsSheet(\'account_settings\')"><div class="sheet-item-icon">' +
+        W_GEAR_SVG(20, 20) +
+        '</div><div class="sheet-item-label">Settings</div></div>' +
+        '<div class="sheet-item" onclick="app.signOutAccount()"><div class="sheet-item-icon">' +
+        W_BACK_SVG(20, 20) +
+        '</div><div class="sheet-item-label">Sign Out</div></div>';
+      return;
+    }
+    if (mode === "account_settings") {
+      this._setSheetTitle("Settings", "account");
+      sl.innerHTML =
+        '<div class="acct-form">' +
+        '<input type="text" id="acct-new-username" class="acct-input" placeholder="New username" maxlength="24" autocomplete="username" oninput="this.value=this.value.replace(/\\s+/g,\'\')" onkeydown="if(event.key===\'Enter\')app.submitAccountUsername()">' +
+        '<button type="button" id="acct-save-user-btn" class="acct-btn acct-btn-alt" onclick="app.submitAccountUsername()">Change Username</button>' +
+        '<div class="acct-divider"></div>' +
+        '<div class="acct-pw-wrap"><input type="password" id="acct-new-password" class="acct-input" placeholder="New password" autocomplete="new-password" onkeydown="if(event.key===\'Enter\')app.submitAccountPassword()"><button type="button" class="acct-pw-eye" aria-label="Toggle password visibility" onclick="app.toggleAcctPw(this,\'acct-new-password\')">' +
+        EYE_SVG(16, 16, true) +
+        "</button></div>" +
+        '<button type="button" id="acct-save-pw-btn" class="acct-btn acct-btn-alt" onclick="app.submitAccountPassword()">Change Password</button>' +
+        '<div class="acct-divider"></div>' +
+        '<button type="button" class="acct-btn acct-btn-alt" onclick="app.renderOptionsSheet(\'recovery_settings\')">Security Question</button>' +
+        '<div class="acct-divider"></div>' +
+        '<div class="acct-mini-header">Account Data</div>' +
+        '<div class="acct-row"><button type="button" class="acct-btn acct-btn-alt" onclick="app.triggerListImport(\'account_backup\')">Import</button><button type="button" class="acct-btn acct-btn-alt" onclick="app.exportAccountBackup()">Export</button></div>' +
+        '<div class="acct-divider"></div>' +
+        '<button type="button" class="acct-btn acct-btn-danger" onclick="app.showCustomPrompt(\'delete_account_data\')">Delete Data</button>' +
+        '<button type="button" class="acct-btn acct-btn-danger" onclick="app.showCustomPrompt(\'delete_account\')">Delete Account</button>' +
+        '<div class="acct-tip">Inactive accounts are automatically deleted. Back up your data regularly.</div>' +
+        "</div>";
+      return;
+    }
+    this._setSheetTitle("Options");
     sl.innerHTML = OPTIONS_ITEMS_DATA.map((it) => {
       if (!it) return '<div class="sheet-divider"></div>';
       const [opt, label, svgPaths, vb, isFill] = it;
@@ -4031,19 +4910,24 @@ Object.assign(app, {
         opt === "github"
           ? "app.closeOptionsSheet();window.open('https://github.com/rzocey/Strim/','_blank','noopener,noreferrer')"
           : "app.openOption('" + opt + "')";
-      const svgAttrs = isFill
-        ? 'width="18" height="18" viewBox="' +
-          (vb || "0 0 16 16") +
-          '" fill="currentColor"'
-        : 'width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+      const iconHtml =
+        opt === "account"
+          ? PICTURE_SVG
+          : "<svg " +
+            (isFill
+              ? 'width="18" height="18" viewBox="' +
+                (vb || "0 0 16 16") +
+                '" fill="currentColor"'
+              : 'width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"') +
+            ">" +
+            svgPaths +
+            "</svg>";
       return (
         '<div class="sheet-item" onclick="' +
         clickAct +
-        '"><div class="sheet-item-icon"><svg ' +
-        svgAttrs +
-        ">" +
-        svgPaths +
-        '</svg></div><div class="sheet-item-label">' +
+        '"><div class="sheet-item-icon">' +
+        iconHtml +
+        '</div><div class="sheet-item-label">' +
         label +
         "</div></div>"
       );
@@ -4653,6 +5537,18 @@ Object.assign(app, {
       this.buildExportEnvelope("blocklist", { titles, categories }),
     );
   },
+  exportAccountBackup: function () {
+    const data = this._normalizeSyncData(this._buildSyncPayload());
+    if (this._countSyncItems(data) === 0) {
+      this.showToast("No account data to export.", true);
+      return;
+    }
+    const filename = this.formatExportFilename("Backup");
+    this.downloadJsonFile(
+      filename,
+      this.buildExportEnvelope("account_backup", { data }),
+    );
+  },
   _listNoteHtml: function (msg) {
     return (
       '<div class="list-io-conflict-note">' + this.escListHtml(msg) + "</div>"
@@ -4677,6 +5573,55 @@ Object.assign(app, {
   },
   processImportedJsonText: function (rawText, scope) {
     if (!rawText) return;
+    if (scope === "account_backup") {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch (e) {
+        this.showToast("Invalid or empty JSON file.", true);
+        return;
+      }
+      const fileType =
+        parsed && typeof parsed.type === "string"
+          ? parsed.type.trim().toLowerCase()
+          : "";
+      if (
+        fileType !== "account_backup" ||
+        !parsed.data ||
+        typeof parsed.data !== "object" ||
+        Array.isArray(parsed.data)
+      ) {
+        this.openListIoNotice(
+          "Wrong File Type",
+          "This is not a valid Account Backup file.",
+        );
+        return;
+      }
+      const incomingData = this._normalizeSyncData(parsed.data);
+      const currentData = this._normalizeSyncData(this._buildSyncPayload());
+      const finishBackupImport = (mode) => {
+        const nextData =
+          mode === "merge"
+            ? this._normalizeSyncData(
+                this._mergeSyncData(incomingData, currentData),
+              )
+            : incomingData;
+        this._applySyncData(nextData);
+        if (this.accountSession?.token) this.pushCloudSync();
+        this.closeListIoModal();
+        this.showToast("Account backup imported.", true);
+      };
+      const hasConflict =
+        this._countSyncItems(currentData) > 0 &&
+        this._stableJson(incomingData) !== this._stableJson(currentData);
+      this._promptListConflict(
+        hasConflict,
+        "Import Account Backup",
+        "Your current account data differs from this backup file. Merge will combine both, while Replace will overwrite your current data.",
+        finishBackupImport,
+      );
+      return;
+    }
     if (scope === "blocklist") {
       let parsed = null;
       try {

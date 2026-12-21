@@ -27,6 +27,22 @@ var app = {
   metaActive: 0,
   saveMetaTimer: null,
   toastTimer: null,
+  _syncKeys: new Set([
+    "mySavedList",
+    "sh_watched_list",
+    "sh_custom_lists",
+    "sh_history",
+    "sh_blocklist",
+    "sh_cat_blocklist",
+  ]),
+  _syncTimer: null,
+  _syncDirty: false,
+  _syncInFlight: false,
+  _pullInFlight: false,
+  _syncRev: 0,
+  _lastCloudDataJson: "",
+  _isApplyingCloudSync: false,
+  accountSession: null,
   blocklist: [],
   catBlocklist: [],
   blockRulePairs: [
@@ -372,6 +388,15 @@ var app = {
   },
   $storeSet(key, val) {
     this.$storeSetRaw(key, JSON.stringify(val));
+    if (
+      this._syncKeys &&
+      this._syncKeys.has(key) &&
+      !this._isApplyingCloudSync &&
+      this.accountSession?.token &&
+      typeof this.scheduleCloudSync === "function"
+    ) {
+      this.scheduleCloudSync();
+    }
   },
   evictCachesForUserData() {
     const keys = [
@@ -3685,15 +3710,16 @@ var app = {
         `<span class="toast-title">${title}</span> ${isRemoving ? "removed from" : "added to"} Blocklist`,
       );
   },
-  showToast: function (msg) {
+  showToast: function (msg, top = false) {
     const el = this.$g("toast-notif");
     if (!el) return;
     el.innerHTML = msg;
+    el.classList.toggle("toast-top", Boolean(top));
     el.classList.add("active");
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       el.classList.remove("active");
-    }, 2000);
+    }, 2200);
   },
   parseLocalReleaseDate: function (dateStr) {
     if (!dateStr) return null;
@@ -4326,11 +4352,25 @@ var app = {
     }
     this.syncAllCardStars(idStr, item);
     if (this.currentView === "mylist") {
-      if (this.myListSub === "hub") this.renderMyListHub();
-      else if (this.myListSub === "bookmark")
+      const isSameCustom =
+        this.myListSub === "custom_detail" &&
+        !isBookmark &&
+        String(this.activeCustomListId) === String(listTarget);
+      const isSameBookmark = this.myListSub === "bookmark" && isBookmark;
+      if (
+        isRemoving &&
+        this.activePopoverShowId &&
+        eqIds.has(String(this.activePopoverShowId)) &&
+        (isSameBookmark || isSameCustom)
+      ) {
+        this.closeAddToListPopover();
+      } else if (this.myListSub === "hub") {
+        this.renderMyListHub();
+      } else if (isSameBookmark) {
         this.openMyListSub("bookmark", null, false);
-      else if (this.myListSub === "custom_detail" && !isBookmark)
+      } else if (isSameCustom) {
         this.openMyListSub("custom_detail", listTarget, false);
+      }
     }
     this.showToast(
       `<span class="toast-title">${title}</span> ${isRemoving ? "removed from" : "added to"} ${listName}`,

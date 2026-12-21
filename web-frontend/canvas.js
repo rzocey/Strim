@@ -1105,19 +1105,6 @@ Object.assign(app, {
     const centerHtml = this.buildContinueWideCenterHtml(title, media.logoSrc);
     const playSvg = PAUSE_BTN_SVG(14, 14);
     const posterAttr = img ? ' data-bg-src="' + img + '"' : "";
-    const resumePct = this.getWatchProgressPercent(
-      idStr,
-      type,
-      watchS,
-      watchE,
-      item,
-    );
-    const playBtnCls =
-      resumePct > 0
-        ? "cw-wide-play-btn has-resume-progress"
-        : "cw-wide-play-btn";
-    const playBtnStyle =
-      resumePct > 0 ? ' style="--resume-pct:' + resumePct + '%;"' : "";
     return (
       '<div class="cw-wide-card clickable" data-show-id="' +
       idStr +
@@ -1146,11 +1133,7 @@ Object.assign(app, {
       '\')" title="Remove">&times;</button>' +
       "</div>" +
       "</div>" +
-      '<button type="button" class="' +
-      playBtnCls +
-      '"' +
-      playBtnStyle +
-      " onclick=\"event.stopPropagation();app.openWatch('" +
+      '<button type="button" class="cw-wide-play-btn" onclick="event.stopPropagation();app.openWatch(\'' +
       idStr +
       "','" +
       type +
@@ -10915,6 +10898,7 @@ Object.assign(app, {
     if (epName) histEntry.last_ep_name = epName;
     if (cardSNum !== null && cardSNum !== undefined)
       histEntry.last_hybrid_season = cardSNum;
+    histEntry.watchedAt = Date.now();
     this.setHistory(hist);
   },
   renderWatchTitle: function (headerText, epPrefix = "") {
@@ -11651,7 +11635,10 @@ Object.assign(app, {
         : this.currentPersonDept;
     if (filmHeading) filmHeading.textContent = deptTitle;
     if (bioName) bioName.textContent = "";
-    if (bioText) bioText.textContent = "";
+    if (bioText) {
+      bioText.textContent = "";
+      bioText.scrollTop = 0;
+    }
     if (bioPic) {
       bioPic.style.display = "none";
       bioPic.removeAttribute("src");
@@ -11779,6 +11766,7 @@ Object.assign(app, {
       pushState,
       "personScrollPos",
     );
+    if (bioText) bioText.scrollTop = 0;
   },
   resolvePersonRoles: function (credits) {
     const byRole = {};

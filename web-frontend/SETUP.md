@@ -80,3 +80,37 @@ If you have direct stream URLs (such as `.m3u8` HLS or `.mp4`) instead of iframe
    - For `<video>` / HLS.js, listen to `timeupdate`, `pause`, and `ended` events instead of `window.addEventListener('message', ...)`.
    - Call `this.saveWatchProgress(pKey, currentTime, isPause, duration)` to keep watch progress and resume working.
    - Call `this.watchNextPrev(1)` on `ended` to keep auto-next working.
+
+---
+
+## 4. Account & Cloud Sync (Proof of Concept)
+
+The account and cloud syncing feature is a very early experimental proof of concept, currently built only around Supabase / PostgreSQL. With this setup, you can sync your account across devices (history, bookmarks, custom lists, and blocklists). By default, it is disconnected so the site runs locally with `localStorage`, and you can safely remove it if you don't need it.
+
+### Option A: Remove / Disable It Completely
+- **`app.js`:** Leave `SUPABASE_URL` and `SUPABASE_KEY` as `""`.
+- **`easy.js`:** Remove the `['account', ...]` entry from `OPTIONS_ITEMS_DATA` to hide the Account option from the menu.
+- **`dock.js`:** In `_acctRpc(fn, body)`, return `{ error: 'Cloud sync disabled.' }` immediately so no network calls are made. All user data will stay in `localStorage`.
+- **Optional UI cleanup (`dock.js` & `section.css`):** You can also remove the account modes (`login`, `signup`, `recovery_setup`, `recovery_settings`, `forgot_password`, `account`, `account_settings`), their helpers (`submitAccountAuth`, `submitRecoverySetup`, `verifyForgotPassword`, `submitForgotPasswordReset`, `exportAccountBackup`, `account_backup` import branch), and the `.acct-*` styles if you don't need them.
+
+### Option B: Connect Your Own Supabase Project
+1. Create a free project at [Supabase](https://supabase.com/) and get your **Project URL** and **anon/publishable API key**.
+2. In **`app.js`**, set both constants:
+   ```js
+   const SUPABASE_URL = "https://your-project.supabase.co";
+   const SUPABASE_KEY = "your-anon-or-publishable-key";
+   ```
+3. In **`easy.js`**, add the Account menu item back into `OPTIONS_ITEMS_DATA`:
+   ```js
+   ['account', 'Account', ''],
+   ```
+4. In **`dock.js`**, restore `_acctRpc(fn, body)` to send `POST` requests to `${SUPABASE_URL}/rest/v1/rpc/${fn}` with headers `Content-Type: application/json`, `apikey: SUPABASE_KEY`, and `Authorization: Bearer ${SUPABASE_KEY}` (instead of returning the disabled error).
+5. In your Supabase SQL Editor, create the 3 tables (`strim_accounts`, `strim_sessions`, `strim_deleted_accounts`) and the 9 RPC functions that `_acctRpc()` calls:
+   - **Auth & sync:** `strim_signup`, `strim_login`, `strim_get_sync`, `strim_save_sync`, `strim_update_account`, `strim_delete_account`
+   - **Password recovery:** `strim_set_recovery`, `strim_verify_recovery`, `strim_reset_password`
+   *(Optional: add `strim_cleanup_inactive()` with `pg_cron` for auto-deleting inactive accounts.)*
+6. Make sure each RPC returns JSON (e.g. `{ token, username, data }` on login/signup/reset, `{ reset_token }` on verify recovery, `{ data }` on get sync, `{ ok: true }` on set recovery, or `{ error: "..." }` on failure) so the built-in UI works out of the box—including:
+   - **Sign up:** Confirm password check and optional post-signup security question setup.
+   - **Sign in:** Forgot password flow (verify security question, then reset password).
+   - **Account → Settings:** Update security question, Import/Export account backup (`.json`), and Delete Data / Delete Account.
+   *(If you stripped those UI pieces, make sure to keep their matching `section.css` styles: `.acct-select`, `.acct-row`, `.acct-mini-header`, and `#list-io-modal, #custom-prompt { z-index: 100020; }`.)*

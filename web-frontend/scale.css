@@ -149,24 +149,9 @@
   position: relative;
   z-index: 1;
 }
-#si-play-btn.has-resume-progress::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--resume-pct, 0%);
-  background: #ffffff29;
-  pointer-events: none;
-  z-index: 0;
-  transition:
-    width 0.25s ease,
-    background-color 0.15s ease;
-}
 @media (hover: hover) and (pointer: fine) {
   :is(#si-play-btn, #si-trailer-btn, #si-bookmark-btn, #si-watched-btn):hover {
     border: solid 1.5px !important;
-  }
-  #si-play-btn.has-resume-progress:hover::before {
-    background: #ffffff36;
   }
 }
 :is(
@@ -176,9 +161,6 @@
   #si-watched-btn
 ).is-touch-hover {
   border: solid 1.5px !important;
-}
-#si-play-btn.has-resume-progress.is-touch-hover::before {
-  background: #ffffff36;
 }
 #si-trailer-btn,
 #si-bookmark-btn,
@@ -263,7 +245,7 @@
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 8px 24px #00000080;
-  z-index: 99999;
+  z-index: 100030;
   opacity: 0;
   pointer-events: none;
   transition:
@@ -278,6 +260,14 @@
 }
 .toast-notif.active {
   opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.toast-notif.toast-top {
+  bottom: auto;
+  top: 24px;
+  transform: translateX(-50%) translateY(-20px);
+}
+.toast-notif.toast-top.active {
   transform: translateX(-50%) translateY(0);
 }
 .toast-title {

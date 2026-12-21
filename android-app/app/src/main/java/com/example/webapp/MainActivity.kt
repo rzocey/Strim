@@ -1,5 +1,7 @@
 package com.example.webapp
 
+import com.example.webapp.R
+
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -19,7 +21,6 @@ import android.os.Looper
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
-import android.util.Base64
 import android.util.Log
 import android.util.Rational
 import android.view.View
@@ -28,14 +29,15 @@ import android.view.WindowManager
 import android.widget.AbsListView
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,19 +52,19 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media.app.NotificationCompat as MediaNotificationCompat
 import androidx.media.session.MediaButtonReceiver
-import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import okhttp3.Cache
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import javax.crypto.Cipher
-import javax.crypto.spec.IvParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
@@ -81,6 +83,9 @@ class MainActivity : AppCompatActivity() {
     private var armedTimerRunnable: Runnable? = null
 
     // Real-time media playback state
+    @Volatile
+    var currentMainHost: String = ""
+
     private var currentMediaTitle: String = "WebApp Stream"
     private var currentMediaArtist: String = "WebApp"
     private var currentDurationSec: Double = 0.0
@@ -143,42 +148,23 @@ class MainActivity : AppCompatActivity() {
         0x42.toByte(), 0x60.toByte(), 0x82.toByte()
     )
 
-    @Volatile
-    private var decryptedDbCache: ByteArray? = null
+    // XOR obfuscated target URL: "https://example.com/"
+    fun getTargetUrl(): String {
+        val enc = byteArrayOf(
+            0x32, 0x2E, 0x2E, 0x2A, 0x29, 0x60, 0x75, 0x75,
+            0x3F, 0x22, 0x3B, 0x37, 0x2A, 0x36, 0x3F, 0x74,
+            0x39, 0x35, 0x37, 0x75
+        )
+        return String(ByteArray(enc.size) { (enc[it].toInt() xor 0x5A).toByte() }, Charsets.UTF_8)
+    }
 
-    private fun getDecryptedAnimeDb(): ByteArray? {
-        decryptedDbCache?.let { return it }
-        synchronized(this) {
-            decryptedDbCache?.let { return it }
-            try {
-                val rawKey = getKey("DbKey")
-                val rawIv = getKey("DbIv")
+    fun getTargetHost(): String {
+        return Uri.parse(getTargetUrl()).host?.lowercase() ?: "example.com"
+    }
 
-                val keyBytes = rawKey.toByteArray(Charsets.UTF_8)
-                val ivBytes = rawIv.toByteArray(Charsets.UTF_8)
-
-                val encryptedBytes = assets.open("ani_db.dat").use { it.readBytes() }
-
-                val secretKey = SecretKeySpec(keyBytes, "AES")
-                val ivSpec = IvParameterSpec(ivBytes)
-
-                val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-                cipher.init(Cipher.DECRYPT_MODE, secretKey, ivSpec)
-
-                val decryptedCompressed = cipher.doFinal(encryptedBytes)
-
-                val decompressedBytes = java.util.zip.GZIPInputStream(ByteArrayInputStream(decryptedCompressed)).use { gzipIn ->
-                    gzipIn.readBytes()
-                }
-
-                decryptedDbCache = decompressedBytes
-                Log.d("WebApp", "Decrypted & decompressed ani_db.dat successfully (${decompressedBytes.size} bytes)")
-                return decompressedBytes
-            } catch (e: Exception) {
-                Log.e("WebApp", "AES/GZIP Decryption Error for ani_db.dat: ${e.localizedMessage}", e)
-                return null
-            }
-        }
+    // XOR obfuscated API & Supabase keys (Placeholder template keys)
+    fun getKey(keyName: String): String {
+        return "PLACEHOLDER_KEY"
     }
 
     private companion object {
@@ -194,7 +180,7 @@ class MainActivity : AppCompatActivity() {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    // Persistent 2 GB Native Image Disk Cache (TMDB, AniList, Fanart, Posters, Backdrops)
+    // Persistent 2 GB Native Image Disk Cache
     val imageDiskCache by lazy {
         try { File(filesDir, "app_image_cache").deleteRecursively() } catch (_: Exception) {}
         try { File(filesDir, "app_image_cache_v2").deleteRecursively() } catch (_: Exception) {}
@@ -307,8 +293,33 @@ class MainActivity : AppCompatActivity() {
 
     @Keep
     class WebAppInterface(private val activity: MainActivity, private val defaultDomains: List<String>) {
+
+        private fun isOriginAuthorized(): Boolean {
+            val host = activity.currentMainHost
+            if (host.isEmpty()) return false
+            val targetHost = activity.getTargetHost()
+            return host == targetHost || host.endsWith(".$targetHost")
+        }
+
+        @JavascriptInterface
+        fun getAppVersion(): String {
+            if (!isOriginAuthorized()) return "1.0.0"
+            return try {
+                val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    activity.packageManager.getPackageInfo(activity.packageName, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    activity.packageManager.getPackageInfo(activity.packageName, 0)
+                }
+                pInfo.versionName ?: "1.0.0"
+            } catch (_: Exception) {
+                "1.0.0"
+            }
+        }
+
         @JavascriptInterface
         fun setDomainWhitelist(domains: String) {
+            if (!isOriginAuthorized()) return
             val prefs = activity.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
             prefs.edit { putString("whitelisted_domains", domains) }
             Log.d("WebApp", "Updated domain whitelist: $domains")
@@ -316,6 +327,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getDomainWhitelist(): String {
+            if (!isOriginAuthorized()) return ""
             val prefs = activity.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
             val saved = prefs.getString("whitelisted_domains", null)
             val custom = if (!saved.isNullOrBlank()) {
@@ -328,6 +340,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setPlayingState(isPlaying: Boolean) {
+            if (!isOriginAuthorized()) return
             Log.d("WebApp", "setPlayingState: $isPlaying")
             activity.runOnUiThread {
                 activity.updateMediaMetadataAndNotification(
@@ -342,6 +355,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun updateWatchTitle(title: String) {
+            if (!isOriginAuthorized()) return
             if (title.isNotBlank() && !title.startsWith("http", ignoreCase = true)) {
                 activity.currentMediaTitle = title
             }
@@ -349,6 +363,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun updateMediaMetadata(title: String, artist: String, durationSec: Double, positionSec: Double, isPlaying: Boolean) {
+            if (!isOriginAuthorized()) return
             activity.runOnUiThread {
                 if (title.isNotBlank() && !title.startsWith("http", ignoreCase = true) && !title.equals("WebApp Stream", ignoreCase = true)) {
                     activity.currentMediaTitle = title
@@ -359,16 +374,19 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun purgeImageDiskCache(): Long {
+            if (!isOriginAuthorized()) return 0L
             return activity.purgeImageDiskCacheSync()
         }
 
         @JavascriptInterface
         fun getStorageStatsJson(): String {
+            if (!isOriginAuthorized()) return "{}"
             return activity.getStorageStatsJson()
         }
 
         @JavascriptInterface
         fun exportJsonFile(filename: String, jsonContent: String) {
+            if (!isOriginAuthorized()) return
             activity.runOnUiThread {
                 activity.pendingExportJson = jsonContent
                 activity.exportJsonLauncher.launch(filename)
@@ -377,6 +395,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun importJsonFile() {
+            if (!isOriginAuthorized()) return
             activity.runOnUiThread {
                 activity.importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
             }
@@ -384,15 +403,137 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setAdBlockEnabled(enabled: Boolean) {
+            if (!isOriginAuthorized()) return
             AdBlockEngine.getInstance().setEnabled(activity, enabled)
             Log.d("WebApp", "AdBlock enabled set to: $enabled")
         }
 
         @JavascriptInterface
         fun isAdBlockEnabled(): Boolean {
-            return AdBlockEngine.getInstance().isEnabled()
+            return isOriginAuthorized() && AdBlockEngine.getInstance().isEnabled()
         }
 
+        @JavascriptInterface
+        fun fetchApi(requestId: String, keyName: String, urlTemplate: String) {
+            if (!isOriginAuthorized()) {
+                val escapedError = org.json.JSONObject.quote("Unauthorized origin")
+                val jsCommand = "if (window.__androidApiReject) { window.__androidApiReject('$requestId', $escapedError); }"
+                activity.runOnUiThread { activity.webView.evaluateJavascript(jsCommand, null) }
+                return
+            }
+
+            val key = activity.getKey(keyName)
+            val fullUrl = urlTemplate.replace("{KEY}", key)
+
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val requestBuilder = Request.Builder()
+                        .url(fullUrl)
+                        .header("User-Agent", activity.cachedUserAgent)
+
+                    if (keyName.equals("MApi", ignoreCase = true) || urlTemplate.contains("myanimelist.net", ignoreCase = true)) {
+                        requestBuilder.header("X-MAL-CLIENT-ID", key)
+                    }
+
+                    val request = requestBuilder.build()
+                    val response = activity.okHttpClient.newCall(request).execute()
+                    val bodyString = response.body?.string() ?: ""
+
+                    val jsCommand = if (response.isSuccessful) {
+                        val escapedData = org.json.JSONObject.quote(bodyString)
+                        "if (window.__androidApiResolve) { try { window.__androidApiResolve('$requestId', JSON.parse($escapedData)); } catch(e) { window.__androidApiResolve('$requestId', $escapedData); } }"
+                    } else {
+                        val errorMessage = "HTTP Error ${response.code}: ${response.message}"
+                        val escapedError = org.json.JSONObject.quote(errorMessage)
+                        "if (window.__androidApiReject) { window.__androidApiReject('$requestId', $escapedError); }"
+                    }
+
+                    activity.runOnUiThread {
+                        activity.webView.evaluateJavascript(jsCommand, null)
+                    }
+                } catch (e: Exception) {
+                    val errorMessage = e.localizedMessage ?: "Network error"
+                    val escapedError = org.json.JSONObject.quote(errorMessage)
+                    val jsCommand = "if (window.__androidApiReject) { window.__androidApiReject('$requestId', $escapedError); }"
+                    activity.runOnUiThread {
+                        activity.webView.evaluateJavascript(jsCommand, null)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun fetchSupabase(requestId: String, rpcName: String, jsonBody: String) {
+            if (!isOriginAuthorized()) {
+                val escapedError = org.json.JSONObject.quote("Unauthorized origin")
+                val jsCommand = "if (window.__androidApiReject) { window.__androidApiReject('$requestId', $escapedError); }"
+                activity.runOnUiThread { activity.webView.evaluateJavascript(jsCommand, null) }
+                return
+            }
+
+            val allowedRpcs = setOf(
+                "strim_signup",
+                "strim_login",
+                "strim_get_sync",
+                "strim_save_sync",
+                "strim_update_account",
+                "strim_delete_account",
+                "strim_ping"
+            )
+
+            if (rpcName !in allowedRpcs) {
+                val errorMessage = "RPC method not allowed: $rpcName"
+                val escapedError = org.json.JSONObject.quote(errorMessage)
+                val jsCommand = "if (window.__androidApiReject) { window.__androidApiReject('$requestId', $escapedError); }"
+                activity.runOnUiThread {
+                    activity.webView.evaluateJavascript(jsCommand, null)
+                }
+                return
+            }
+
+            val supabaseUrl = activity.getKey("SUPABASE_URL")
+            val supabaseKey = activity.getKey("SUPABASE_KEY")
+            val postUrl = "${supabaseUrl.removeSuffix("/")}/rest/v1/rpc/$rpcName"
+
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val mediaType = "application/json; charset=utf-8".toMediaType()
+                    val requestBody = jsonBody.toRequestBody(mediaType)
+
+                    val request = Request.Builder()
+                        .url(postUrl)
+                        .header("Content-Type", "application/json")
+                        .header("apikey", supabaseKey)
+                        .header("Authorization", "Bearer $supabaseKey")
+                        .header("User-Agent", activity.cachedUserAgent)
+                        .post(requestBody)
+                        .build()
+
+                    val response = activity.okHttpClient.newCall(request).execute()
+                    val bodyString = response.body?.string() ?: ""
+
+                    val jsCommand = if (response.isSuccessful) {
+                        val escapedData = org.json.JSONObject.quote(bodyString)
+                        "if (window.__androidApiResolve) { try { window.__androidApiResolve('$requestId', JSON.parse($escapedData)); } catch(e) { window.__androidApiResolve('$requestId', $escapedData); } }"
+                    } else {
+                        val errorMessage = "HTTP Error ${response.code}: ${response.message}"
+                        val escapedError = org.json.JSONObject.quote(errorMessage)
+                        "if (window.__androidApiReject) { window.__androidApiReject('$requestId', $escapedError); }"
+                    }
+
+                    activity.runOnUiThread {
+                        activity.webView.evaluateJavascript(jsCommand, null)
+                    }
+                } catch (e: Exception) {
+                    val errorMessage = e.localizedMessage ?: "Network error"
+                    val escapedError = org.json.JSONObject.quote(errorMessage)
+                    val jsCommand = "if (window.__androidApiReject) { window.__androidApiReject('$requestId', $escapedError); }"
+                    activity.runOnUiThread {
+                        activity.webView.evaluateJavascript(jsCommand, null)
+                    }
+                }
+            }
+        }
     }
 
     private fun getSavedWhitelist(): List<String> {
@@ -412,7 +553,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // Initialize AdBlock Engine (Loads local filter.txt & syncs background updates)
+        // Initialize AdBlock Engine
         AdBlockEngine.getInstance().init(this)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -468,8 +609,8 @@ class MainActivity : AppCompatActivity() {
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
-        settings.allowFileAccess = true
-        settings.allowContentAccess = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
         settings.blockNetworkLoads = false
         settings.blockNetworkImage = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
@@ -482,8 +623,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            settings.allowUniversalAccessFromFileURLs = true
-            settings.allowFileAccessFromFileURLs = true
+            settings.allowUniversalAccessFromFileURLs = false
+            settings.allowFileAccessFromFileURLs = false
         }
 
         val cookieManager = CookieManager.getInstance()
@@ -495,9 +636,7 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(WebAppInterface(this, defaultTargetDomains), "AndroidBridge")
 
         // Enable debugging only in Debug builds for Play Protect compliance
-        if (com.example.webapp.BuildConfig.DEBUG && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            WebView.setWebContentsDebuggingEnabled(true)
-        }
+        WebView.setWebContentsDebuggingEnabled(com.example.webapp.BuildConfig.DEBUG)
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun getDefaultVideoPoster(): Bitmap {
@@ -549,30 +688,69 @@ class MainActivity : AppCompatActivity() {
                 // Dismiss Media Notification
                 cancelMediaNotification()
             }
+
+            override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean {
+                Log.d("WebApp", "Silently dropped onCreateWindow popup request")
+                return false
+            }
         }
 
-        val assetLoader = WebViewAssetLoader.Builder()
-            .setDomain("app.local")
-            .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
-            .build()
-
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                currentMainHost = url?.let { Uri.parse(it).host?.lowercase() } ?: ""
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                currentMainHost = url?.let { Uri.parse(it).host?.lowercase() } ?: ""
                 injectMediaObserverScript()
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
+                currentMainHost = url?.let { Uri.parse(it).host?.lowercase() } ?: ""
                 // Automatically dismiss media notification if navigating away from watch/streaming page
                 if (url != null && !url.contains("view=watch", ignoreCase = true) && customView == null) {
                     cancelMediaNotification()
                 }
             }
 
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    Log.e("WebApp", "Main frame load error: ${error?.description}")
+                    showBlankErrorPage(view)
+                }
+            }
+
+            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                if (request?.isForMainFrame == true) {
+                    val statusCode = errorResponse?.statusCode ?: 0
+                    if (statusCode >= 400) {
+                        Log.e("WebApp", "Main frame HTTP error: $statusCode")
+                        showBlankErrorPage(view)
+                    }
+                }
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                Log.e("WebApp", "WebView render process gone")
+                view?.destroy()
+                finish()
+                return true
+            }
+
+            private fun showBlankErrorPage(view: WebView?) {
+                view?.loadDataWithBaseURL(null, "<!doctype html><html><body style='margin:0;background:#000000;'></body></html>", "text/html", "utf-8", null)
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val url = request?.url?.toString() ?: return false
-                val host = request.url?.host?.lowercase() ?: ""
+                val requestUri = request?.url ?: return false
+                val url = requestUri.toString()
+                val host = requestUri.host?.lowercase() ?: ""
+                val scheme = requestUri.scheme?.lowercase() ?: ""
 
                 if (request.isForMainFrame) {
                     if (!url.contains("view=watch", ignoreCase = true) && customView == null) {
@@ -580,24 +758,57 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                val isGitHubUrl = host.contains("github.com") ||
-                        host.contains("githubusercontent.com") ||
-                        host.contains("github.io")
-                if (isGitHubUrl || (!url.startsWith("https://app.local/") && request.isForMainFrame)) {
+                // 1. Block non-HTTP/HTTPS schemes
+                if (scheme != "http" && scheme != "https") {
+                    Log.w("WebApp", "Blocked non-web scheme navigation: $scheme")
+                    return true
+                }
+
+                // 2. Allow hosted target site navigation inside WebView
+                val targetHost = getTargetHost()
+                val isHostedTarget = host == targetHost || host.endsWith(".$targetHost")
+                if (isHostedTarget) {
+                    return false
+                }
+
+                // 3. For GitHub links ONLY, open in external browser
+                val isGitHubUrl = host == "github.com" || host.endsWith(".github.com") ||
+                        host == "githubusercontent.com" || host.endsWith(".githubusercontent.com") ||
+                        host == "github.io" || host.endsWith(".github.io")
+
+                if (isGitHubUrl) {
                     try {
-                        val intent = Intent(Intent.ACTION_VIEW, request.url)
+                        val intent = Intent(Intent.ACTION_VIEW, requestUri)
                         startActivity(intent)
                     } catch (e: Exception) {
-                        Log.e("WebApp", "Error opening external URL $url: ${e.localizedMessage}")
+                        Log.e("WebApp", "Error opening GitHub URL $url: ${e.localizedMessage}")
                     }
                     return true
                 }
-                return false
+
+                // 4. For all other external URLs / iframe redirects / popups: silently block
+                Log.d("WebApp", "Silently blocked external/iframe redirect: $url")
+                return true
             }
 
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val url = request?.url?.toString() ?: return super.shouldInterceptRequest(view, request)
                 val reqHost = request.url?.host?.lowercase() ?: ""
+
+                // Intercept splash.png from jsdelivr CDN and return local assets/splash.png
+                if (url.equals("https://cdn.jsdelivr.net/gh/rzocey/Assets@main/splash.png", ignoreCase = true) ||
+                    url.contains("rzocey/Assets@main/splash.png", ignoreCase = true)) {
+                    try {
+                        val inputStream = assets.open("splash.png")
+                        val resHeaders = mapOf(
+                            "Access-Control-Allow-Origin" to "*",
+                            "Cache-Control" to "public, max-age=31536000, immutable"
+                        )
+                        return WebResourceResponse("image/png", null, 200, "OK", resHeaders, inputStream)
+                    } catch (e: Exception) {
+                        Log.e("WebApp", "Error serving splash.png from assets: ${e.localizedMessage}")
+                    }
+                }
 
                 // Bypass GitHub links & asset release downloads
                 if (reqHost.contains("github.com") || reqHost.contains("githubusercontent.com") || reqHost.contains("github.io")) {
@@ -654,26 +865,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // 1. Intercept app.local and serve plain unencrypted assets from assets/
-                if (url.startsWith("https://app.local/", ignoreCase = true)) {
-                    val path = request.url.path
-                    if (path == "/ani_db.json" || path == "/ani_db.dat") {
-                        val dbJsonBytes = getDecryptedAnimeDb()
-                        if (dbJsonBytes != null) {
-                            val resHeaders = mapOf(
-                                "Access-Control-Allow-Origin" to "*",
-                                "Cache-Control" to "no-cache"
-                            )
-                            return WebResourceResponse("application/json", "UTF-8", 200, "OK", resHeaders, ByteArrayInputStream(dbJsonBytes))
-                        }
-                    }
-                    if (path == null || path == "/") {
-                        val indexUri = android.net.Uri.parse("https://app.local/index.html")
-                        return assetLoader.shouldInterceptRequest(indexUri)
-                    }
-                    return assetLoader.shouldInterceptRequest(request.url)
-                }
-
                 // 2. 2 GB Native Image Disk Cache Interceptor with Progressive Stream Forwarding
                 val path = request.url.path?.lowercase() ?: ""
                 val acceptHeader = request.requestHeaders?.get("Accept") ?: request.requestHeaders?.get("accept") ?: ""
@@ -695,7 +886,7 @@ class MainActivity : AppCompatActivity() {
                                 path.endsWith(".ico") || path.endsWith(".avif") ||
                                 secFetchDest.equals("image", ignoreCase = true) ||
                                 acceptHeader.startsWith("image/", ignoreCase = true))
-                if (request.method.equals("GET", ignoreCase = true) && isImageRequest && !url.startsWith("https://app.local/", ignoreCase = true)) {
+                if (request.method.equals("GET", ignoreCase = true) && isImageRequest) {
                     try {
                         val rawContentType = when {
                             path.endsWith(".png") -> "image/png"
@@ -767,7 +958,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         setupUniversalMediaHook()
-        webView.loadUrl("https://app.local/index.html")
+        currentMainHost = getTargetHost()
+        webView.loadUrl(getTargetUrl())
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -813,16 +1005,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupUniversalMediaHook() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val targetHost = getTargetHost()
         val universalScript = """
             (function() {
-if (window.__appUniversalHook) return;
-                window.__appUniversalHook = true;
+if (window.__thisappUniversalHook) return;
+                window.__thisappUniversalHook = true;
                 var noTapCss = '*,*::before,*::after,html,body,a,div,button,video,iframe,select,option,ul,ol,li{-webkit-tap-highlight-color:rgba(0,0,0,0)!important;-webkit-tap-highlight-color:transparent!important;-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important;outline:none!important;scrollbar-width:none!important;-ms-overflow-style:none!important;}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important;background:transparent!important;}::-webkit-scrollbar-thumb{display:none!important;background:transparent!important;}::-webkit-scrollbar-track{display:none!important;background:transparent!important;}::-webkit-scrollbar-corner{display:none!important;background:transparent!important;}*::selection{background:transparent!important;}';
                 function injectNoTap(root) {
-                    if (!root || root.__appNoTap) return;
+                    if (!root || root.__thisappNoTap) return;
                     var target = root === document ? (document.head || document.documentElement) : root;
                     if (!target) return;
-                    root.__appNoTap = true;
+                    root.__thisappNoTap = true;
                     if (document.documentElement) document.documentElement.style.webkitTapHighlightColor = 'transparent';
                     var st = document.createElement('style');
                     st.textContent = noTapCss;
@@ -831,31 +1024,23 @@ if (window.__appUniversalHook) return;
                 injectNoTap(document);
                 document.addEventListener('DOMContentLoaded', function() { injectNoTap(document); }, { once: true });
 
-                var adBlockOn = true;
-                try {
-                    if (window.AndroidBridge && typeof window.AndroidBridge.isAdBlockEnabled === 'function') {
-                        adBlockOn = window.AndroidBridge.isAdBlockEnabled();
-                    }
-                } catch(err) {}
                 // Pre-define dummy google.ima & handle VAST/JWPlayer 232011 ad errors gracefully
                 try {
-                    if (adBlockOn) {
-                        if (!window.google) window.google = {};
-                        if (!window.google.ima) {
-                            window.google.ima = {
-                                AdDisplayContainer: function() { return { initialize: function(){} }; },
-                                AdsLoader: function() { return { addEventListener: function(){}, requestAds: function(){} }; },
-                                AdsRequest: function() {},
-                                ViewMode: {},
-                                params: {}
-                            };
-                        }
+                    if (!window.google) window.google = {};
+                    if (!window.google.ima) {
+                        window.google.ima = {
+                            AdDisplayContainer: function() { return { initialize: function(){} }; },
+                            AdsLoader: function() { return { addEventListener: function(){}, requestAds: function(){} }; },
+                            AdsRequest: function() {},
+                            ViewMode: {},
+                            params: {}
+                        };
                     }
                 } catch(err) {}
 
                 // Hide broken image icons when poster/image loading fails or when offline, and handle ad 232011 errors
                 window.addEventListener('error', function(e) {
-                    if (adBlockOn && e && e.message && (e.message.indexOf('232011') !== -1 || e.message.indexOf('VAST') !== -1)) {
+                    if (e && e.message && (e.message.indexOf('232011') !== -1 || e.message.indexOf('VAST') !== -1)) {
                         if (e.stopImmediatePropagation) e.stopImmediatePropagation();
                         if (e.preventDefault) e.preventDefault();
                     }
@@ -866,327 +1051,7 @@ if (window.__appUniversalHook) return;
                     }
                 }, true);
 
-                var isMainApp = (window.location.hostname === 'app.local');
-
-                // Stealth Anti-Overlay & Anti-Popunder Shield for third-party embed frames
-                if (adBlockOn && !isMainApp) {
-                    try {
-                        var origFnToStr = Function.prototype.toString;
-                        var spoofedFns = new WeakMap();
-                        var maskFn = function(fn, nativeName) {
-                            spoofedFns.set(fn, 'function ' + nativeName + '() { [native code] }');
-                            return fn;
-                        };
-                        var wrappedToStr = ({ toString() {
-                            if (spoofedFns.has(this)) return spoofedFns.get(this);
-                            return origFnToStr.call(this);
-                        } }).toString;
-                        spoofedFns.set(wrappedToStr, 'function toString() { [native code] }');
-                        Object.defineProperty(Function.prototype, 'toString', {
-                            value: wrappedToStr,
-                            writable: true,
-                            configurable: true
-                        });
-
-                        var noop = function() {};
-                        var makeFakeWin = function(u) {
-                            var loc = { href: String(u || 'about:blank'), assign: noop, replace: noop, reload: noop };
-                            var doc = { write: noop, writeln: noop, open: noop, close: noop, body: {}, documentElement: {} };
-                            return {
-                                closed: false,
-                                opener: window,
-                                parent: window,
-                                top: window,
-                                length: 0,
-                                name: '',
-                                focus: noop,
-                                blur: noop,
-                                close: noop,
-                                postMessage: noop,
-                                moveTo: noop,
-                                moveBy: noop,
-                                resizeTo: noop,
-                                resizeBy: noop,
-                                scrollTo: noop,
-                                location: loc,
-                                document: doc
-                            };
-                        };
-
-                        var fakeOpen = maskFn(({ open(url) {
-                            return makeFakeWin(url);
-                        } }).open, 'open');
-                        Object.defineProperty(window, 'open', {
-                            value: fakeOpen,
-                            writable: true,
-                            configurable: true
-                        });
-
-                        var origAnchorClick = HTMLAnchorElement.prototype.click;
-                        var safeAnchorClick = maskFn(({ click() {
-                            try {
-                                var tgt = (this.getAttribute && this.getAttribute('target')) || this.target || '';
-                                var href = (this.getAttribute && this.getAttribute('href')) || '';
-                                if (tgt === '_blank' || (href && /^https?:\/\//i.test(href) && href.indexOf(window.location.origin) !== 0)) {
-                                    return;
-                                }
-                            } catch(err) {}
-                            return origAnchorClick.apply(this, arguments);
-                        } }).click, 'click');
-                        Object.defineProperty(HTMLAnchorElement.prototype, 'click', {
-                            value: safeAnchorClick,
-                            writable: true,
-                            configurable: true
-                        });
-                    } catch(err) {}
-
-                    try {
-                        var passedEls = new WeakSet();
-                        var adTrapClassRe = /(?:^|[\s_-])(popunder|popup-ad|ad-overlay|ad-shield|click-catcher)(?:$|[\s_-])/i;
-                        var playerClassRe = /(?:^|[\s_-])(jw|vjs|plyr|art|dplayer|xgplayer|flowplayer|clappr|videojs|shaka|media-controls|controls|seek|volume|progress|fullscreen|caption|subtitle|quality|settings|play-btn|big-play)(?:$|[\s_-])/i;
-                        var skipTags = { HTML: 1, BODY: 1, HEAD: 1, VIDEO: 1, AUDIO: 1, CANVAS: 1, BUTTON: 1, INPUT: 1, SELECT: 1, TEXTAREA: 1, LABEL: 1, SVG: 1, PATH: 1, IMG: 1, SOURCE: 1, TRACK: 1 };
-
-                        var hasPlayerSemantics = function(el) {
-                            if (!el || el.nodeType !== 1) return true;
-                            if (skipTags[el.tagName]) return true;
-                            if (el.shadowRoot) return true;
-                            var role = el.getAttribute && el.getAttribute('role');
-                            if (role === 'button' || role === 'slider' || role === 'menuitem' || role === 'progressbar') return true;
-                            var cls = typeof el.className === 'string' ? el.className : '';
-                            var id = el.id || '';
-                            if (!adTrapClassRe.test(cls) && !adTrapClassRe.test(id)) {
-                                if (playerClassRe.test(cls) || playerClassRe.test(id)) return true;
-                            }
-                            if (el.querySelector && el.querySelector('video, canvas, button, input, select, [role="button"], [role="slider"]')) return true;
-                            if (el.querySelector) {
-                                var subFrames = el.querySelectorAll('iframe');
-                                for (var i = 0; i < subFrames.length; i++) {
-                                    var sf = subFrames[i];
-                                    if (!passedEls.has(sf)) {
-                                        var sSrc = (sf.getAttribute && sf.getAttribute('src')) || '';
-                                        if (sSrc && sSrc !== 'about:blank' && sSrc.indexOf('javascript:') !== 0) return true;
-                                    }
-                                }
-                            }
-                            return false;
-                        };
-
-                        var getActiveMediaTarget = function() {
-                            var vid = document.querySelector('video');
-                            if (vid) return vid;
-                            var frames = document.querySelectorAll('iframe');
-                            for (var i = 0; i < frames.length; i++) {
-                                var f = frames[i];
-                                if (passedEls.has(f)) continue;
-                                var fr = f.getBoundingClientRect();
-                                if (fr.width >= 150 && fr.height >= 100) return f;
-                            }
-                            return null;
-                        };
-
-                        var isClickShield = function(el) {
-                            if (!el || el.nodeType !== 1 || passedEls.has(el)) return false;
-                            if (hasPlayerSemantics(el)) return false;
-                            var vw = window.innerWidth || document.documentElement.clientWidth || 0;
-                            var vh = window.innerHeight || document.documentElement.clientHeight || 0;
-                            if (vw < 40 || vh < 40) return false;
-                            var cs = window.getComputedStyle(el);
-                            if (!cs || cs.pointerEvents === 'none' || cs.display === 'none') return false;
-                            var pos = cs.position;
-                            if (pos !== 'fixed' && pos !== 'absolute' && pos !== 'sticky') return false;
-                            var rect = el.getBoundingClientRect();
-                            if (rect.width < vw * 0.45 || rect.height < vh * 0.45) return false;
-                            var z = parseInt(cs.zIndex, 10);
-                            var op = parseFloat(cs.opacity);
-                            var bg = cs.backgroundColor || '';
-                            var bgImg = cs.backgroundImage || 'none';
-                            var isTransparentBg = (bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || bg === 'rgba(0,0,0,0)') && bgImg === 'none';
-                            var isHiddenOpacity = !isNaN(op) && op <= 0.05;
-                            var isBlankAnchor = el.tagName === 'A' && (((el.getAttribute && el.getAttribute('target')) === '_blank') || isTransparentBg || isHiddenOpacity);
-                            var txt = (el.innerText || '').trim();
-                            var hasVisibleIcon = false;
-                            if (el.querySelector) {
-                                var icons = el.querySelectorAll('svg, img, i');
-                                for (var i = 0; i < icons.length; i++) {
-                                    var ir = icons[i].getBoundingClientRect();
-                                    if (ir.width > 4 && ir.height > 4) { hasVisibleIcon = true; break; }
-                                }
-                            }
-                            if (el.tagName === 'IFRAME') {
-                                if (isHiddenOpacity) return true;
-                                var fSrc = (el.getAttribute && el.getAttribute('src')) || '';
-                                var isBlankFrame = !fSrc || fSrc === 'about:blank' || fSrc.indexOf('javascript:') === 0;
-                                if (isBlankFrame && !isNaN(z) && z >= 999) {
-                                    var targetBehind = getActiveMediaTarget();
-                                    if (targetBehind && targetBehind !== el) return true;
-                                }
-                                return false;
-                            }
-                            if (isBlankAnchor) return true;
-                            if (isHiddenOpacity && !hasVisibleIcon && txt.length === 0) return true;
-                            if (isTransparentBg && !hasVisibleIcon && txt.length === 0) {
-                                var mediaTarget = getActiveMediaTarget();
-                                if (mediaTarget && !el.contains(mediaTarget)) {
-                                    if ((!isNaN(z) && z >= 50) || el.parentElement === document.body || el.parentElement === document.documentElement) {
-                                        return true;
-                                    }
-                                }
-                                if (!isNaN(z) && z >= 99999 && el.children && el.children.length <= 1) {
-                                    return true;
-                                }
-                            }
-                            return false;
-                        };
-
-                        var trackedPassed = [];
-                        var neutralizeShield = function(el) {
-                            if (!el || passedEls.has(el)) return;
-                            passedEls.add(el);
-                            trackedPassed.push(el);
-                            try {
-                                el.style.setProperty('pointer-events', 'none', 'important');
-                                if (el.tagName === 'IFRAME') {
-                                    el.style.setProperty('background', 'transparent', 'important');
-                                }
-                            } catch(err) {}
-                        };
-
-                        var restoreFalsePositives = function() {
-                            for (var i = trackedPassed.length - 1; i >= 0; i--) {
-                                var el = trackedPassed[i];
-                                if (!el || !el.isConnected) {
-                                    trackedPassed.splice(i, 1);
-                                    continue;
-                                }
-                                if (el.tagName !== 'IFRAME' && hasPlayerSemantics(el)) {
-                                    passedEls.delete(el);
-                                    trackedPassed.splice(i, 1);
-                                    try { el.style.removeProperty('pointer-events'); } catch(err) {}
-                                }
-                            }
-                        };
-
-                        var sweepShields = function(root) {
-                            restoreFalsePositives();
-                            var scope = root && root.querySelectorAll ? root : document;
-                            if (!scope || !scope.querySelectorAll) return;
-                            var nodes = scope.querySelectorAll('div, a, span, section, aside, ins, iframe');
-                            for (var i = 0; i < nodes.length; i++) {
-                                if (isClickShield(nodes[i])) neutralizeShield(nodes[i]);
-                            }
-                        };
-
-                        var peelAtPoint = function(x, y) {
-                            if (typeof document.elementsFromPoint !== 'function') return false;
-                            var stack = document.elementsFromPoint(x, y);
-                            var peeled = false;
-                            for (var i = 0; i < stack.length; i++) {
-                                var node = stack[i];
-                                if (node === document.documentElement || node === document.body) break;
-                                if (node.tagName === 'VIDEO') break;
-                                if (isClickShield(node)) {
-                                    neutralizeShield(node);
-                                    peeled = true;
-                                } else if (hasPlayerSemantics(node)) {
-                                    break;
-                                }
-                            }
-                            return peeled;
-                        };
-
-                        window.addEventListener('message', function(e) {
-                            if (!e || e.data !== '__ta_bf') return;
-                            try {
-                                var iframes = document.querySelectorAll('iframe');
-                                for (var i = 0; i < iframes.length; i++) {
-                                    if (iframes[i].contentWindow === e.source) {
-                                        neutralizeShield(iframes[i]);
-                                        break;
-                                    }
-                                }
-                            } catch(err) {}
-                        });
-
-                        ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(function(evName) {
-                            window.addEventListener(evName, function(e) {
-                                var cx = (e.touches && e.touches[0]) ? e.touches[0].clientX : e.clientX;
-                                var cy = (e.touches && e.touches[0]) ? e.touches[0].clientY : e.clientY;
-                                if (typeof cx !== 'number' || typeof cy !== 'number') return;
-                                var peeled = peelAtPoint(cx, cy);
-                                if (peeled) {
-                                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-                                    if (e.preventDefault) e.preventDefault();
-                                    if (evName === 'click') {
-                                        try {
-                                            var under = document.elementFromPoint(cx, cy);
-                                            if (under && !isClickShield(under)) {
-                                                if (under.tagName === 'VIDEO') {
-                                                    if (under.paused) under.play().catch(noop);
-                                                    else under.pause();
-                                                } else if (typeof under.click === 'function') {
-                                                    under.click();
-                                                }
-                                            }
-                                        } catch(err) {}
-                                    }
-                                }
-                            }, { capture: true, passive: false });
-                        });
-
-                        var sweepQueued = false;
-                        var sweepTimer = null;
-                        var lastSweepAt = 0;
-                        var runSweep = function() {
-                            sweepQueued = false;
-                            sweepTimer = null;
-                            lastSweepAt = Date.now();
-                            sweepShields(document);
-                        };
-                        var scheduleSweep = function(immediate) {
-                            if (immediate) {
-                                if (sweepTimer) { clearTimeout(sweepTimer); sweepTimer = null; }
-                                if (sweepQueued) return;
-                                sweepQueued = true;
-                                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(runSweep);
-                                else setTimeout(runSweep, 16);
-                                return;
-                            }
-                            if (sweepQueued || sweepTimer) return;
-                            var elapsed = Date.now() - lastSweepAt;
-                            var delay = elapsed >= 250 ? 0 : (250 - elapsed);
-                            sweepTimer = setTimeout(runSweep, delay);
-                        };
-
-                        var startObserver = function() {
-                            runSweep();
-                            if (typeof MutationObserver === 'function' && (document.body || document.documentElement)) {
-                                var mo = new MutationObserver(function(mutations) {
-                                    var hasAdded = false;
-                                    for (var i = 0; i < mutations.length; i++) {
-                                        if (mutations[i].type === 'childList' && mutations[i].addedNodes && mutations[i].addedNodes.length > 0) {
-                                            hasAdded = true;
-                                            break;
-                                        }
-                                    }
-                                    scheduleSweep(hasAdded);
-                                });
-                                mo.observe(document.body || document.documentElement, {
-                                    childList: true,
-                                    subtree: true,
-                                    attributes: true,
-                                    attributeFilter: ['style', 'class']
-                                });
-                            }
-                            setInterval(function() { runSweep(); }, 800);
-                        };
-
-                        if (document.readyState === 'loading') {
-                            document.addEventListener('DOMContentLoaded', startObserver, { once: true });
-                        } else {
-                            startObserver();
-                        }
-                    } catch(err) {}
-                }
+                var isMainApp = (window.location.hostname === '$targetHost' || window.location.hostname.endsWith('.' + '$targetHost'));
                 var lastReport = 0;
                 var lastPaused = null;
                 var activeVideo = null;
@@ -1224,8 +1089,8 @@ if (window.__appUniversalHook) return;
                 }
 
                 function bindVideo(v) {
-                    if (!v || v.__appBound) return;
-                    v.__appBound = true;
+                    if (!v || v.__thisappBound) return;
+                    v.__thisappBound = true;
                     ['loadedmetadata', 'play', 'playing', 'pause', 'timeupdate', 'durationchange', 'seeking', 'seeked', 'ended'].forEach(function(ev) {
                         v.addEventListener(ev, function() { report(v); }, { passive: true });
                     });
@@ -1258,19 +1123,19 @@ if (window.__appUniversalHook) return;
 
 window.addEventListener('message', function(e) {
 if (!e.data) return;
-if (e.data.type === 'APP_PIP_STATE') {
+if (e.data.type === 'THISAPP_PIP_STATE') {
 if (isMainApp) {
-var pipSt = document.getElementById('__app_pip_css');
+var pipSt = document.getElementById('__thisapp_pip_css');
 if (!pipSt) {
 pipSt = document.createElement('style');
-pipSt.id = '__app_pip_css';
+pipSt.id = '__thisapp_pip_css';
 (document.head || document.documentElement).appendChild(pipSt);
 }
 pipSt.textContent = e.data.active ? '#w-controls-bar,.watch-controls-bar,.fs-interaction-catcher,#player-tooltip{display:none!important;opacity:0!important;}' : '';
 }
 return;
 }
-if (e.data.type !== 'APP_MEDIA_CONTROL') return;
+if (e.data.type !== 'THISAPP_MEDIA_CONTROL') return;
                     var v = activeVideo || document.querySelector('video');
                     if (v) {
                         if (e.data.action === 'play') v.play().catch(function(){});
@@ -1301,7 +1166,7 @@ if (e.data.type !== 'APP_MEDIA_CONTROL') return;
     }
 
     private fun setupMediaSession() {
-        mediaSession = MediaSessionCompat(this, "AppMediaSession").apply {
+        mediaSession = MediaSessionCompat(this, "WebAppMediaSession").apply {
             @Suppress("DEPRECATION")
             setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
             setCallback(object : MediaSessionCompat.Callback() {
@@ -1328,7 +1193,7 @@ if (e.data.type !== 'APP_MEDIA_CONTROL') return;
     private fun sendMediaControlToWebView(action: String, value: Double) {
         val jsCommand = """
             (function() {
-                var msg = { type: 'APP_MEDIA_CONTROL', action: '$action', value: $value };
+                var msg = { type: 'THISAPP_MEDIA_CONTROL', action: '$action', value: $value };
                 window.postMessage(msg, '*');
                 document.querySelectorAll('iframe').forEach(function(f) {
                     try { f.contentWindow.postMessage(msg, '*'); } catch(e) {}
@@ -1378,9 +1243,10 @@ if (e.data.type !== 'APP_MEDIA_CONTROL') return;
         }
 
         val mainTitle = webView.title
+        val targetHost = getTargetHost()
         val cleanTitle = if (currentMediaTitle.isNotBlank() && currentMediaTitle != "WebApp Stream" && !currentMediaTitle.equals("WebApp", ignoreCase = true)) {
             currentMediaTitle
-        } else if (!mainTitle.isNullOrBlank() && !mainTitle.startsWith("app.local", ignoreCase = true) && !mainTitle.startsWith("http", ignoreCase = true) && !mainTitle.equals("WebApp", ignoreCase = true)) {
+        } else if (!mainTitle.isNullOrBlank() && !mainTitle.startsWith(targetHost, ignoreCase = true) && !mainTitle.startsWith("http", ignoreCase = true) && !mainTitle.equals("WebApp", ignoreCase = true)) {
             mainTitle
         } else if (title.isNotBlank() && !title.startsWith("http")) {
             title
@@ -1389,12 +1255,12 @@ if (e.data.type !== 'APP_MEDIA_CONTROL') return;
         }
 
         currentMediaTitle = cleanTitle
-        currentMediaArtist = "WebApp" // Always branding as WebApp, hiding sketchy internal embed/m3u8 CDN domains!
+        currentMediaArtist = "WebApp"
         currentDurationSec = if (durationSec > 0) durationSec else 0.0
         currentPositionSec = if (positionSec >= 0) positionSec else 0.0
         currentIsPlaying = isPlaying
 
-        // Update MediaSession Metadata (Title, Duration) - Artist/Album omitted to hide subtitle line
+        // Update MediaSession Metadata (Title, Duration)
         val metadataBuilder = MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentMediaTitle)
 
@@ -1543,8 +1409,8 @@ if (e.data.type !== 'APP_MEDIA_CONTROL') return;
                 val iframeMediaObserverScript = """
                     <script>
                     (function() {
-                        if (window.__appIframeObserver) return;
-                        window.__appIframeObserver = true;
+                        if (window.__thisappIframeObserver) return;
+                        window.__thisappIframeObserver = true;
 
                         var lastSyncTime = 0;
 
@@ -1564,7 +1430,7 @@ if (e.data.type !== 'APP_MEDIA_CONTROL') return;
 
                                 try {
                                     window.top.postMessage({
-                                        type: 'APP_MEDIA_UPDATE',
+                                        type: 'THISAPP_MEDIA_UPDATE',
                                         title: title,
                                         artist: 'WebApp',
                                         duration: duration,
@@ -1577,7 +1443,7 @@ if (e.data.type !== 'APP_MEDIA_CONTROL') return;
 
                         window.addEventListener('message', function(e) {
                             if (!e.data) return;
-                            if (e.data.type === 'APP_MEDIA_CONTROL') {
+                            if (e.data.type === 'THISAPP_MEDIA_CONTROL') {
                                 var v = document.querySelector('video');
                                 if (!v) return;
                                 if (e.data.action === 'play') v.play();
@@ -1587,8 +1453,8 @@ if (e.data.type !== 'APP_MEDIA_CONTROL') return;
                         });
 
                         function bindVideo(v) {
-                            if (!v || v.__appBound) return;
-                            v.__appBound = true;
+                            if (!v || v.__thisappBound) return;
+                            v.__thisappBound = true;
                             ['play', 'pause', 'timeupdate', 'durationchange', 'ended', 'playing', 'seeking'].forEach(function(evt) {
                                 v.addEventListener(evt, reportMedia);
                             });
@@ -1697,6 +1563,6 @@ if (e.data.type !== 'APP_MEDIA_CONTROL') return;
     }
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        webView.evaluateJavascript("window.postMessage({type:'APP_PIP_STATE',active:$isInPictureInPictureMode},'*');", null)
+        webView.evaluateJavascript("window.postMessage({type:'THISAPP_PIP_STATE',active:$isInPictureInPictureMode},'*');", null)
     }
 }

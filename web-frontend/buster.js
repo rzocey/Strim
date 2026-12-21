@@ -3763,25 +3763,18 @@ Object.assign(app, {
     const showInHist = this.getHistory().find(
       (x) => String(x.id) === String(id),
     );
-    const setBtnState = (isResume, label, pct) => {
+    const setBtnState = (isResume, label) => {
       playBtn.innerHTML =
         (isResume ? PAUSE_BTN_SVG(17, 17) : PLAY_BTN_SVG(17, 17)) +
         "<span>" +
         label +
         "</span>";
-      const hasPct = pct > 0;
-      playBtn.classList.toggle("has-resume-progress", hasPct);
-      if (hasPct) playBtn.style.setProperty("--resume-pct", pct + "%");
-      else playBtn.style.removeProperty("--resume-pct");
     };
     if (type === "movie") {
       const movieLbl = showInHist
         ? this.getMovieResumeLabel(id, data)
         : "Play Movie";
-      const moviePct = showInHist
-        ? this.getWatchProgressPercent(id, "movie", null, null, data)
-        : 0;
-      setBtnState(Boolean(showInHist), movieLbl, moviePct);
+      setBtnState(Boolean(showInHist), movieLbl);
       playBtn.onclick = () => app.openWatch(id, type, 1, 1);
       return;
     }
@@ -3827,14 +3820,7 @@ Object.assign(app, {
           const dispInfo = this.resolveHistoryDisplayEp(showInHist, data);
           resumeLabel = "Resume " + dispInfo.label;
         }
-        const tvPct = this.getWatchProgressPercent(
-          id,
-          "tv",
-          showInHist.last_season,
-          showInHist.last_episode,
-          data,
-        );
-        setBtnState(true, resumeLabel, tvPct);
+        setBtnState(true, resumeLabel);
         playBtn.onclick = () => {
           saveAnchor();
           app.openWatch(
@@ -3848,7 +3834,7 @@ Object.assign(app, {
           );
         };
       } else {
-        setBtnState(false, "Play", 0);
+        setBtnState(false, "Play");
         playBtn.onclick = () => {
           const rawTmdbSeasons = (data.seasons || []).filter(
             (s) =>
