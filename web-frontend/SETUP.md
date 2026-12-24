@@ -91,7 +91,7 @@ The account and cloud syncing feature is a very early experimental proof of conc
 - **`app.js`:** Leave `SUPABASE_URL` and `SUPABASE_KEY` as `""`.
 - **`easy.js`:** Remove the `['account', ...]` entry from `OPTIONS_ITEMS_DATA` to hide the Account option from the menu.
 - **`dock.js`:** In `_acctRpc(fn, body)`, return `{ error: 'Cloud sync disabled.' }` immediately so no network calls are made. All user data will stay in `localStorage`.
-- **Optional UI cleanup (`dock.js` & `section.css`):** You can also remove the account modes (`login`, `signup`, `recovery_setup`, `recovery_settings`, `forgot_password`, `account`, `account_settings`), their helpers (`submitAccountAuth`, `submitRecoverySetup`, `verifyForgotPassword`, `submitForgotPasswordReset`, `exportAccountBackup`, `account_backup` import branch), and the `.acct-*` styles if you don't need them.
+- **Optional UI cleanup (`dock.js` & `section.css`):** You can also remove the account modes (`login`, `signup`, `recovery_setup`, `recovery_settings`, `forgot_password`, `account`, `account_settings`, `avatar_picker`), their helpers (`submitAccountAuth`, `submitRecoverySetup`, `verifyForgotPassword`, `submitForgotPasswordReset`, `exportAccountBackup`, `account_backup` import branch, `_acctAvatarUrl`, `_acctAvatarIconHtml`, `selectAccountAvatar`), and the `.acct-*` styles (including `.acct-avatar-*`) if you don't need them.
 
 ### Option B: Connect Your Own Supabase Project
 1. Create a free project at [Supabase](https://supabase.com/) and get your **Project URL** and **anon/publishable API key**.
@@ -113,4 +113,5 @@ The account and cloud syncing feature is a very early experimental proof of conc
    - **Sign up:** Confirm password check and optional post-signup security question setup.
    - **Sign in:** Forgot password flow (verify security question, then reset password).
    - **Account → Settings:** Update security question, Import/Export account backup (`.json`), and Delete Data / Delete Account.
-   *(If you stripped those UI pieces, make sure to keep their matching `section.css` styles: `.acct-select`, `.acct-row`, `.acct-mini-header`, and `#list-io-modal, #custom-prompt { z-index: 100020; }`.)*
+   - **Avatars:** Upload `PP01.webp`–`PP43.webp` to your own host/repo, update the base URL inside `_acctAvatarUrl()` and the `avatar_picker` mode in `dock.js`, and keep `p_avatar` supported in `strim_update_account` (it updates both the **Options → You** icon and **Account → Username** icon).
+   *(If you stripped those UI pieces, make sure to keep their matching `section.css` styles: `.acct-select`, `.acct-row`, `.acct-mini-header`, `.acct-avatar-img`, `.acct-avatar-grid`, `.acct-avatar-item`, and `#list-io-modal, #custom-prompt { z-index: 100020; }`.)*

@@ -210,8 +210,8 @@ Object.assign(app, {
     };
     if (!this.exploreSets)
       this.exploreSets =
-        this.$storeGet("str_c_exploresets_v8", null) ||
-        this.$sessGet("str_c_exploresets_v8", null);
+        this.$storeGet("str_c_exploresets_v9", null) ||
+        this.$sessGet("str_c_exploresets_v9", null);
     const idxMap = this._ensureExploreCollageIdxMap();
     const slots = [
       [mCol, "movie", false],
@@ -230,12 +230,12 @@ Object.assign(app, {
     }
     try {
       const [m1, s1, wp] = await Promise.all([
-        this.api("/discover/movie", { sort_by: "revenue.desc", page: 1 }).catch(
-          () => ({ results: [] }),
-        ),
-        this.api("/discover/tv", { sort_by: "vote_count.desc", page: 1 }).catch(
-          () => ({ results: [] }),
-        ),
+        this.api("/trending/movie/day", { page: 1 }).catch(() => ({
+          results: [],
+        })),
+        this.api("/trending/tv/day", { page: 1 }).catch(() => ({
+          results: [],
+        })),
         Promise.all(
           this._PLAT_NET_IDS
             .slice(0, 12)
@@ -297,7 +297,7 @@ Object.assign(app, {
         company: chunkList(companyUrls),
         person: chunkList(personUrls),
       };
-      this.$storeSet("str_c_exploresets_v8", this.exploreSets);
+      this.$storeSet("str_c_exploresets_v9", this.exploreSets);
       slots.forEach(([col, k, isComp]) => {
         if (this.exploreSets[k].length > 0)
           col.innerHTML = makeGrid(this.exploreSets[k][0], isComp);
@@ -344,6 +344,29 @@ Object.assign(app, {
   heroTimer: null,
   heroSourceItems: null,
   heroDominoTimer: null,
+  _EXPLORE_SHUFFLE_MS: 60 * 60 * 1000,
+  _getExploreShuffleBucket: function () {
+    return Math.floor(Date.now() / this._EXPLORE_SHUFFLE_MS);
+  },
+  _makeExploreShuffleRand: function (salt = 0) {
+    let seed =
+      ((this._getExploreShuffleBucket() * 2654435761) ^ (salt * 2246822519)) >>>
+      0;
+    return () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+  },
+  _loadExploreDefaultShuffleTag: function (
+    type,
+    isYearSortActive,
+    isRandMode,
+    hasNarrow,
+  ) {
+    return type === "all" && !isYearSortActive && !isRandMode && !hasNarrow
+      ? "|sb" + this._getExploreShuffleBucket()
+      : "";
+  },
   _PLAT_NET_IDS: [
     "213",
     "1024",
@@ -364,7 +387,6 @@ Object.assign(app, {
     "2700",
     "2697",
     "2707",
-    "1436",
     "4692",
     "3626",
     "3343",
@@ -906,7 +928,7 @@ Object.assign(app, {
     }
     const hInfoBtn = this.$g("hero-info-btn");
     if (hInfoBtn) {
-      hInfoBtn.innerHTML = HERO_INFO_SVG(20, 20);
+      hInfoBtn.innerHTML = HERO_DETAILS_SVG(20, 20);
       hInfoBtn.onclick = (e) => {
         if (e && e.stopPropagation) e.stopPropagation();
         app.openShowinfo(hero.id, hType);
@@ -1084,7 +1106,7 @@ Object.assign(app, {
     let watchS = 1;
     let watchE = 1;
     let hybridArg = "null";
-    let btnLabel = this.getMovieResumeLabel(item.id);
+    let btnLabel = "Resume Movie";
     if (type === "tv") {
       watchS = parseInt(item.last_season, 10) || 1;
       watchE = parseInt(item.last_episode, 10) || 1;
@@ -3499,7 +3521,7 @@ Object.assign(app, {
         (mixRegional ? "|m" + mixBucket : "");
       if (!this._explorePeopleCache)
         this._explorePeopleCache =
-          this.$sessGet("str_c_people_cache_v3", {}) || {};
+          this.$sessGet("str_c_people_cache_v4", {}) || {};
       if (this._explorePeopleCache[cacheKey]) {
         const cachedList = this._explorePeopleCache[cacheKey].filter(
           (p) => !this.exploreSeenIds.has(String(p.id)),
@@ -3555,17 +3577,26 @@ Object.assign(app, {
             : pg % 2 === 1
               ? "popularity.desc"
               : "vote_count.desc";
+        const useDailyTrending = countries.length === 0 && pg <= 2;
         const [dm, dt] = await Promise.all([
-          this.api(
-            "/discover/movie",
-            { sort_by: discSort, page: pg, ...cParam },
-            key,
-          ).catch(() => ({ results: [] })),
-          this.api(
-            "/discover/tv",
-            { sort_by: discSort, page: pg, ...cParam },
-            key,
-          ).catch(() => ({ results: [] })),
+          useDailyTrending
+            ? this.api("/trending/movie/day", { page: pg }, key).catch(() => ({
+                results: [],
+              }))
+            : this.api(
+                "/discover/movie",
+                { sort_by: discSort, page: pg, ...cParam },
+                key,
+              ).catch(() => ({ results: [] })),
+          useDailyTrending
+            ? this.api("/trending/tv/day", { page: pg }, key).catch(() => ({
+                results: [],
+              }))
+            : this.api(
+                "/discover/tv",
+                { sort_by: discSort, page: pg, ...cParam },
+                key,
+              ).catch(() => ({ results: [] })),
         ]);
         if (currentReqId !== this.exploreReqId) return;
         const credTargets = [
@@ -3775,7 +3806,7 @@ Object.assign(app, {
             delete this._explorePeopleCache[k];
         });
         this.lruSet(this._explorePeopleCache, cacheKey, collected, null, 20);
-        this.$sessSet("str_c_people_cache_v3", this._explorePeopleCache);
+        this.$sessSet("str_c_people_cache_v4", this._explorePeopleCache);
       }
       this._renderExploreEntityBatch(
         grid,
@@ -3852,7 +3883,7 @@ Object.assign(app, {
         pg;
       if (!this._exploreCompaniesCache)
         this._exploreCompaniesCache =
-          this.$sessGet("str_c_comp_cache_v5", {}) || {};
+          this.$sessGet("str_c_comp_cache_v6", {}) || {};
       if (!isRandPage && this._exploreCompaniesCache[cacheKey]) {
         const cachedList = this._exploreCompaniesCache[cacheKey].filter(
           (c) => !this.exploreSeenIds.has(c._seenKey),
@@ -4177,7 +4208,13 @@ Object.assign(app, {
         if (tiers.has("platform")) {
           (d.networks || []).forEach((n) => {
             const nCtry = (n && n.origin_country) || "";
-            if (n && isPlatRe.test(n.name || "") && westernCodes.has(nCtry)) {
+            if (
+              n &&
+              String(n.id) !== "247" &&
+              String(n.id) !== "1436" &&
+              isPlatRe.test(n.name || "") &&
+              westernCodes.has(nCtry)
+            ) {
               addToPool(poolPlatform, n, "network", "PLATFORM", 30);
             }
           });
@@ -4195,6 +4232,8 @@ Object.assign(app, {
               isPlat &&
               incPlatform &&
               !isDefaultTiered &&
+              String(n.id) !== "247" &&
+              String(n.id) !== "1436" &&
               westernCodes.has((n && n.origin_country) || "")
             ) {
               addToPool(poolPlatform, n, "network", "PLATFORM", 5);
@@ -4256,7 +4295,7 @@ Object.assign(app, {
       if (currentReqId !== this.exploreReqId) return;
       if (!isRandPage && collected.length > 0) {
         this.lruSet(this._exploreCompaniesCache, cacheKey, collected, null, 20);
-        this.$sessSet("str_c_comp_cache_v5", this._exploreCompaniesCache);
+        this.$sessSet("str_c_comp_cache_v6", this._exploreCompaniesCache);
       }
       if (isOnlyPlat) this.exploreHasMore = false;
       if (collected.length > 0) {
@@ -4423,7 +4462,7 @@ Object.assign(app, {
         if (pg === 1) {
           if (!this._exploreCompaniesCache)
             this._exploreCompaniesCache =
-              this.$sessGet("str_c_comp_cache_v5", {}) || {};
+              this.$sessGet("str_c_comp_cache_v6", {}) || {};
           const localPool = [];
           Object.values(this._exploreCompaniesCache).forEach((arr) => {
             if (Array.isArray(arr)) localPool.push(...arr);
@@ -4778,6 +4817,15 @@ Object.assign(app, {
             }
           : fState;
         const aniTagIds = aniFState.aniTagIds || [];
+        const hasAniNarrow = Boolean(
+          years.length ||
+          countries.length ||
+          effGenre2Ids.length ||
+          aniTagIds.length ||
+          seasonIds.length ||
+          aniStudioIds.length ||
+          aniStaffIds.length,
+        );
         aniPageCacheKey = !isRandMode
           ? [
               (isAsian3dAnim ? "cgi3d|" : "") + this.exploreType,
@@ -4791,12 +4839,18 @@ Object.assign(app, {
               aniStudioIds.slice().sort().join(","),
               aniStaffIds.slice().sort().join(","),
               this.explorePage,
-            ].join("|")
+            ].join("|") +
+            this._loadExploreDefaultShuffleTag(
+              type,
+              isYearSortActive,
+              isRandMode,
+              hasAniNarrow,
+            )
           : "";
         if (aniPageCacheKey) {
           if (!this._exploreAnimeCache)
             this._exploreAnimeCache =
-              this.$sessGet("str_c_ani_explore_v2") || {};
+              this.$sessGet("str_c_ani_explore_v6") || {};
           const cachedPage = this._exploreAnimeCache[aniPageCacheKey];
           if (
             cachedPage &&
@@ -4997,6 +5051,14 @@ Object.assign(app, {
           hasAnime && countries.length === 1 && countries[0] === "KR";
         const isAllTypesCombined =
           hasAnime && !isKrAnimeOnly && type === "all" && !isYearSortActive;
+        const useCurSeason = Boolean(
+          !isMovie && seasonIds.length === 0 && years.length === 0,
+        );
+        const useAiringSched = Boolean(
+          !isMovie && type === "airing" && !isRandMode,
+        );
+        const nowSec = Math.floor(Date.now() / 1000);
+        const airingMin = nowSec - 30 * 86400;
         const today = new Date();
         const todayInt =
           today.getFullYear() * 10000 +
@@ -5051,6 +5113,15 @@ Object.assign(app, {
             delete v.status;
             v.newest_lesser = newestLesser;
             if (!v.startDate_greater) v.startDate_greater = 19000101;
+            if (!isMovie) {
+              v.airingMin = airingMin;
+              v.airingMax = nowSec;
+              if (useCurSeason) {
+                const curS = this._getCurrentAniSeason();
+                v.curSeason = curS.season;
+                v.curSeasonYear = curS.seasonYear;
+              }
+            }
           }
           return v;
         };
@@ -5069,11 +5140,31 @@ Object.assign(app, {
             : todayInt,
         );
         const aniFields =
-          "id idMal format status episodes season seasonYear title { romaji english userPreferred } coverImage { extraLarge large } startDate { year month day } averageScore countryOfOrigin genres studios(isMain: true) { nodes { name isAnimationStudio } } relations { edges { relationType node { id format title { romaji english userPreferred } } } }";
+          "id idMal format status episodes duration season seasonYear title { romaji english userPreferred } coverImage { extraLarge large } startDate { year month day } averageScore countryOfOrigin genres tags { name } studios(isMain: true) { nodes { name isAnimationStudio } } relations { edges { relationType node { id format title { romaji english userPreferred } } } }";
+        const schedVars = useAiringSched
+          ? {
+              page: aniReqPage,
+              perPage: 50,
+              airingMin,
+              airingMax: nowSec,
+              schedSort:
+                isYearSortActive && this.yearSortOrder === "asc"
+                  ? ["TIME"]
+                  : ["TIME_DESC"],
+            }
+          : null;
         const gqlQuery = isAllTypesCombined
-          ? this.buildAniExploreAllGql(aniFields, isMovie, includeAiring)
-          : this.buildAniCatalogGql(aniFields, true);
-        const isCached = this.isAniCached(gqlQuery, gqlVars);
+          ? this.buildAniExploreAllGql(
+              aniFields,
+              isMovie,
+              includeAiring,
+              useCurSeason,
+            )
+          : useAiringSched
+            ? this.buildAniAiringScheduleGql(aniFields)
+            : this.buildAniCatalogGql(aniFields, true);
+        const activeVars = useAiringSched ? schedVars : gqlVars;
+        const isCached = this.isAniCached(gqlQuery, activeVars);
         if ((!isCached || isRandMode) && !didPreAniBuffer) {
           if (this.isAniRateLimited()) {
             const rem = this.getAniRateLimitRemainingMs();
@@ -5092,7 +5183,7 @@ Object.assign(app, {
           }
         }
         this.lastActiveAnime = true;
-        let aniRes = await this.aniApi(gqlQuery, gqlVars, false, {
+        let aniRes = await this.aniApi(gqlQuery, activeVars, false, {
           isCancelled: () => currentReqId !== this.exploreReqId,
         });
         if (currentReqId !== this.exploreReqId) {
@@ -5106,6 +5197,7 @@ Object.assign(app, {
               aniRes?.data?.pop?.media?.length ||
               aniRes?.data?.trend?.media?.length ||
               aniRes?.data?.newest?.media?.length ||
+              aniRes?.data?.airing?.airingSchedules?.length ||
               aniRes?.data?.airing?.media?.length
             );
           const emptySingle =
@@ -5142,13 +5234,66 @@ Object.assign(app, {
           scheduleAniAutoRetry(this.isAniRateLimited());
           return;
         }
+        const airingFilterOpts = {
+          formatIn: gqlVars.format_in,
+          season: gqlVars.season,
+          seasonYear: gqlVars.seasonYear,
+          countryOfOrigin: gqlVars.countryOfOrigin,
+          genreIn: gqlVars.genre_in,
+          idIn: allowedAniIds,
+          tagNotIn: gqlVars.tag_not_in,
+        };
         let mediaList = [];
         if (isAllTypesCombined) {
-          const rawPop = aniRes?.data?.pop?.media || [];
-          const rawTrend = aniRes?.data?.trend?.media || [];
-          const rawNewest = aniRes?.data?.newest?.media || [];
+          const rawPopBase = aniRes?.data?.pop?.media || [];
+          const hasAniShuffleBlock = Boolean(
+            years.length ||
+            countries.length ||
+            effGenre2Ids.length ||
+            aniTagIds.length ||
+            seasonIds.length ||
+            aniStudioIds.length ||
+            aniStaffIds.length,
+          );
+          const doShuffleAni = !isRandMode && !hasAniShuffleBlock;
+          const rawPop = doShuffleAni
+            ? this.shuffleArray(
+                rawPopBase.slice(),
+                this._makeExploreShuffleRand(this.explorePage * 31 + 1),
+              )
+            : rawPopBase;
+          const rawTrendBase = aniRes?.data?.trend?.media || [];
+          const rawTrend =
+            !isMovie && doShuffleAni
+              ? this.shuffleArray(
+                  rawTrendBase.slice(),
+                  this._makeExploreShuffleRand(this.explorePage * 31 + 2),
+                )
+              : rawTrendBase;
+          const rawNewestBase = aniRes?.data?.newest?.media || [];
+          const rawNewest =
+            !isMovie && doShuffleAni
+              ? this.shuffleArray(
+                  rawNewestBase.slice(),
+                  this._makeExploreShuffleRand(this.explorePage * 31 + 3),
+                )
+              : rawNewestBase;
+          const rawAiringBase =
+            !isMovie && includeAiring
+              ? aniRes?.data?.airing?.airingSchedules
+                ? this._extractAniAiringList(
+                    aniRes.data.airing.airingSchedules,
+                    airingFilterOpts,
+                  )
+                : aniRes?.data?.airing?.media || []
+              : [];
           const rawAiring =
-            !isMovie && includeAiring ? aniRes?.data?.airing?.media || [] : [];
+            !isMovie && doShuffleAni
+              ? this.shuffleArray(
+                  rawAiringBase.slice(),
+                  this._makeExploreShuffleRand(this.explorePage * 31 + 4),
+                )
+              : rawAiringBase;
           const buckets = isMovie
             ? [rawPop, rawTrend, rawNewest]
             : [rawPop, rawTrend, rawNewest, rawAiring];
@@ -5163,6 +5308,32 @@ Object.assign(app, {
           this.exploreHasMore = isRandMode
             ? this.exploreRandomAniPool.length > 0
             : pageInfos.some((pi) => pi?.hasNextPage === true);
+        } else if (useAiringSched) {
+          mediaList = this._extractAniAiringList(
+            aniRes?.data?.Page?.airingSchedules,
+            airingFilterOpts,
+          );
+          this.exploreHasMore =
+            aniRes?.data?.Page?.pageInfo?.hasNextPage !== false;
+          if (
+            mediaList.length === 0 &&
+            this.explorePage === 1 &&
+            !this.isAniRateLimited()
+          ) {
+            const fbRes = await this.aniApi(
+              this.buildAniCatalogGql(aniFields, true),
+              gqlVars,
+              false,
+              { isCancelled: () => currentReqId !== this.exploreReqId },
+            );
+            if (currentReqId !== this.exploreReqId) {
+              rmLoader();
+              return;
+            }
+            mediaList = fbRes?.data?.Page?.media || [];
+            this.exploreHasMore =
+              fbRes?.data?.Page?.pageInfo?.hasNextPage !== false;
+          }
         } else {
           mediaList = aniRes?.data?.Page?.media || [];
           this.exploreHasMore = isRandMode
@@ -5186,6 +5357,14 @@ Object.assign(app, {
         results = [];
         mediaList.forEach((m) => {
           if (m.isAdult || (m.genres && m.genres.includes("Hentai"))) return;
+          if (
+            hasAnime &&
+            !isAsian3dAnim &&
+            countries.length === 0 &&
+            (m.countryOfOrigin === "CN" || m.countryOfOrigin === "KR")
+          )
+            return;
+          if (hasAnime && !isMovie && this.isAniKidsShort(m)) return;
           if (hasAnime && this.isKr3dKidsAni(m)) return;
           if (this.isUnreleasedAniMedia(m)) return;
           const startYr = m.startDate?.year;
@@ -5468,13 +5647,9 @@ Object.assign(app, {
               );
               const types = hasFilter
                 ? ["popular", "top_rated"]
-                : [
-                    "popular",
-                    "trending",
-                    "newest",
-                    this.exploreType === "movie" ? "revenue" : "airing",
-                    "top_rated",
-                  ];
+                : this.exploreType === "movie"
+                  ? ["popular", "trending", "revenue", "top_rated"]
+                  : ["popular", "trending", "top_rated"];
               const queries = types.map((k, kIdx) =>
                 usePre && kIdx === 0
                   ? Promise.resolve(preFetchedRes)
@@ -5494,7 +5669,15 @@ Object.assign(app, {
               const failed =
                 responses.length > 0 &&
                 responses.every((r) => r && r._apiError && !r._aborted);
-              const lists = responses.map((r) => (r && r.results) || []);
+              const lists = responses.map((r, rIdx) => {
+                const arr = (r && r.results) || [];
+                return !isRandMode && !hasFilter
+                  ? this.shuffleArray(
+                      arr.slice(),
+                      this._makeExploreShuffleRand(pg * 31 + rIdx),
+                    )
+                  : arr;
+              });
               return {
                 items: this.zipInterleave(lists),
                 maxPages: maxP,
@@ -5706,7 +5889,7 @@ Object.assign(app, {
           if (useAniExplore && aniPageCacheKey) {
             if (!this._exploreAnimeCache)
               this._exploreAnimeCache =
-                this.$sessGet("str_c_ani_explore_v2") || {};
+                this.$sessGet("str_c_ani_explore_v6") || {};
             const cachedEntries = visibleItems.map((i) => ({
               ...this.sanitizeCardItem(i),
               animeFormat: i.animeFormat || null,
@@ -5717,7 +5900,7 @@ Object.assign(app, {
             };
             const expKeys = Object.keys(this._exploreAnimeCache);
             if (expKeys.length > 40) delete this._exploreAnimeCache[expKeys[0]];
-            this.$sessSet("str_c_ani_explore_v2", this._exploreAnimeCache);
+            this.$sessSet("str_c_ani_explore_v6", this._exploreAnimeCache);
           }
         }
       } else {
@@ -5801,6 +5984,17 @@ Object.assign(app, {
     }
     this.captureLeavingViewState("showinfo");
     this.setActiveView("showinfo", null);
+    const vsi = this.$g("view-showinfo");
+    const wantBd = this.uiPrefs?.showBackdrop !== false;
+    const siHeroEl = this.$g("si-hero");
+    const siContentEl = vsi?.querySelector(".showinfo-content");
+    if (siHeroEl) siHeroEl.style.transition = "none";
+    if (siContentEl) siContentEl.style.transition = "none";
+    if (vsi) vsi.classList.toggle("no-backdrop", !wantBd);
+    document.body.classList.toggle("showinfo-no-backdrop", !wantBd);
+    if (vsi) void vsi.offsetHeight;
+    if (siHeroEl) siHeroEl.style.transition = "";
+    if (siContentEl) siContentEl.style.transition = "";
     window.scrollTo(0, 0);
     this.currentView = "showinfo";
     this.updateBackBtn("showinfo");
@@ -6690,6 +6884,11 @@ Object.assign(app, {
         }
       };
       if (!data || !data.id) {
+        if (
+          currentShowinfoReqId !== this.siReqId ||
+          this.currentView !== "showinfo"
+        )
+          return;
         this._clearRetryTimers("_siAniRetryTimer", "_siAniCountdownInterval");
         const isAniId = String(id).startsWith("ani_");
         const isRetryableTmdb =
@@ -6767,6 +6966,11 @@ Object.assign(app, {
           this.lruSet(this.showDetailsCache, k, { _ref: canonKey });
       });
       this.persistCache("show");
+      if (
+        currentShowinfoReqId !== this.siReqId ||
+        this.currentView !== "showinfo"
+      )
+        return;
       if (this.animeDotsTimer) {
         clearTimeout(this.animeDotsTimer);
         this.animeDotsTimer = null;
@@ -6857,6 +7061,11 @@ Object.assign(app, {
         const vRes = await this.api(`/${type}/${id}/videos`, {
           include_video_language: "en,null",
         });
+        if (
+          currentShowinfoReqId !== this.siReqId ||
+          this.currentView !== "showinfo"
+        )
+          return;
         videos = vRes.results || [];
       }
       let aniTrailerKey = null;
@@ -6888,6 +7097,11 @@ Object.assign(app, {
           trailerBtn.dataset.hasTrailer = "0";
         }
       }
+      if (
+        currentShowinfoReqId !== this.siReqId ||
+        this.currentView !== "showinfo"
+      )
+        return;
       const title = data.title || data.name;
       const pageTitle = `${title}`;
       const url = `?view=showinfo&type=${type}&id=${this.encodeUrlId(id)}`;
@@ -7094,6 +7308,11 @@ Object.assign(app, {
       ) {
         this.fetchAnimeParentLogo(anilistMedia || data, title).then((pLogo) => {
           if (
+            currentShowinfoReqId !== this.siReqId ||
+            this.currentView !== "showinfo"
+          )
+            return;
+          if (
             pLogo?.file_path &&
             (!this.uiPrefs || this.uiPrefs.titleLogo !== false)
           ) {
@@ -7110,6 +7329,11 @@ Object.assign(app, {
         });
       } else if (allowLogo) {
         this.getFanartLogo(type, id, tvdbId).then((fUrl) => {
+          if (
+            currentShowinfoReqId !== this.siReqId ||
+            this.currentView !== "showinfo"
+          )
+            return;
           if (fUrl && (!this.uiPrefs || this.uiPrefs.titleLogo !== false))
             siTitle.innerHTML = this.buildLogoImgHtml(
               fUrl,
@@ -7497,6 +7721,32 @@ Object.assign(app, {
               .map((c) => makePersonLink(c.id, c.name, "Directing"))
               .join(" &bull; "),
           );
+        }
+        if (type === "movie") {
+          const screenplay = dedupeList(
+            data.credits.crew.filter((c) => /^screenplay$/i.test(c.job || "")),
+            (c) => c.id || c.name,
+          ).slice(0, 3);
+          if (screenplay.length > 0) {
+            extraMetaHtml += row(
+              "Screenplay",
+              screenplay
+                .map((c) => makePersonLink(c.id, c.name, "Writing"))
+                .join(" &bull; "),
+            );
+          }
+          const storyBy = dedupeList(
+            data.credits.crew.filter((c) => /^story$/i.test(c.job || "")),
+            (c) => c.id || c.name,
+          ).slice(0, 3);
+          if (storyBy.length > 0) {
+            extraMetaHtml += row(
+              "Story By",
+              storyBy
+                .map((c) => makePersonLink(c.id, c.name, "Writing"))
+                .join(" &bull; "),
+            );
+          }
         }
         const writers = dedupeList(
           data.credits.crew.filter(
@@ -8985,18 +9235,17 @@ Object.assign(app, {
         sub: "episodes",
         season: sNum,
       };
-      if (this._skipEpHistoryPush) {
+      if (
+        this._skipEpHistoryPush ||
+        (window.history.state && window.history.state.sub === "episodes")
+      ) {
         this._skipEpHistoryPush = false;
         window.history.replaceState(
           epState,
           document.title,
           window.location.href,
         );
-      } else if (
-        !window.history.state ||
-        window.history.state.sub !== "episodes" ||
-        window.history.state.season !== sNum
-      ) {
+      } else {
         window.history.pushState(epState, document.title, window.location.href);
       }
     }
@@ -9151,6 +9400,8 @@ Object.assign(app, {
     this.antiSpoiler = this.seasonViewMode === "list";
     this.$storeSet("antiSpoiler", this.antiSpoiler);
     this.applySeasonViewMode(true);
+    if (this.currentView === "watch" && this._watchDrawerMode === "ep")
+      this.renderWatchEpDrawer();
   },
   applySeasonViewMode: function (animate = false) {
     if (!this.seasonViewMode) {
@@ -9961,14 +10212,18 @@ Object.assign(app, {
     targetHybridSeason = null,
   ) {
     this.clearWatchRetry();
+    const _pS = parseInt(season, 10);
+    const _pE = parseInt(episode, 10);
+    const sInit = isNaN(_pS) ? 1 : _pS;
+    const eInit = isNaN(_pE) ? 1 : _pE;
     const reqKey =
       String(type || "") +
       "_" +
       String(id || "") +
       "_" +
-      String(season || 1) +
+      String(sInit) +
       "_" +
-      String(episode || 1);
+      String(eInit);
     if (this._watchRetryTargetKey !== reqKey) {
       this._watchRetryTargetKey = reqKey;
       this._watchFailCount = 0;
@@ -9982,8 +10237,12 @@ Object.assign(app, {
     window.scrollTo(0, 0);
     this.currentView = "watch";
     this.updateBackBtn("watch");
-    const sInit = parseInt(season, 10) || 1;
-    const eInit = parseInt(episode, 10) || 1;
+    if (this.closeWatchDrawer) this.closeWatchDrawer();
+    const srvInit = this.$g("w-server-panel");
+    if (srvInit) srvInit.classList.remove("active");
+    const gBtnInit = this.$g("w-gear-btn");
+    if (gBtnInit) gBtnInit.classList.remove("drawer-active");
+    this._watchBrowseSeason = null;
     const initUrl =
       type === "tv"
         ? `?view=watch&type=${type}&id=${this.encodeUrlId(id)}&s=${sInit}&e=${eInit}`
@@ -10004,6 +10263,10 @@ Object.assign(app, {
       Number(this.watchState.season) === sInit &&
       Number(this.watchState.episode) === eInit,
     );
+    const isNewShow =
+      !this.watchState ||
+      String(this.watchState.id) !== String(id) ||
+      this.watchState.type !== type;
     if (
       curIframe &&
       !isSameShowEp &&
@@ -10018,6 +10281,23 @@ Object.assign(app, {
       }
     }
     const wtEl = this.$g("w-title");
+    const infoBarEl = this.$g("w-info-bar");
+    if (!isSameShowEp && infoBarEl) {
+      infoBarEl.innerHTML = "";
+      infoBarEl.className = "watch-info-bar";
+    }
+    if (isNewShow) {
+      if (wtEl) {
+        wtEl.innerHTML = "";
+        wtEl.classList.remove("is-long", "is-extra-long");
+      }
+      const sSelClr = this.$g("w-season-sel");
+      const epSelClr = this.$g("w-ep-sel");
+      if (sSelClr) sSelClr.innerHTML = "";
+      if (epSelClr) epSelClr.innerHTML = "";
+      this._watchEpList = [];
+      this._watchCurrentEp = null;
+    }
     const histMatch =
       this.getHistory().find((x) => x && String(x.id) === String(id)) || null;
     const quickShow =
@@ -10027,24 +10307,6 @@ Object.assign(app, {
           histMatch ||
           null;
     const quickTitle = quickShow ? quickShow.title || quickShow.name || "" : "";
-    if (wtEl) {
-      if (quickTitle) {
-        const quickPrefix =
-          type === "tv" && !quickShow?.is_special
-            ? "S" +
-              String(sInit).padStart(2, "0") +
-              "E" +
-              String(eInit).padStart(2, "0")
-            : "";
-        this.renderWatchTitle(
-          quickPrefix ? quickTitle + " " + quickPrefix : quickTitle,
-          quickPrefix,
-        );
-      } else {
-        wtEl.innerText = "";
-        wtEl.classList.remove("is-long", "is-extra-long");
-      }
-    }
     if (Date.now() - (this.lastAutoNextTime || 0) > 4000) {
       this.autoNextTriggered = false;
     }
@@ -10057,8 +10319,11 @@ Object.assign(app, {
     this.watchState.targetSeason = null;
     this.watchState.dispSeason = null;
     this.watchState.dispEp = null;
-    if (targetHybridSeason || (type === "tv" && season)) {
-      this.showSeasons[id] = parseInt(targetHybridSeason || season, 10);
+    if (targetHybridSeason !== null && targetHybridSeason !== undefined) {
+      this.showSeasons[id] = parseInt(targetHybridSeason, 10);
+      this.$storeSet("showSeasons", this.showSeasons);
+    } else if (type === "tv" && !isNaN(sInit)) {
+      this.showSeasons[id] = sInit;
       this.$storeSet("showSeasons", this.showSeasons);
     }
     if (typeof id === "string" && id.startsWith("tt")) {
@@ -10118,7 +10383,9 @@ Object.assign(app, {
           if (fItem && fItem.id && !fItem._apiError) {
             const fType = fItem.title ? "movie" : "tv";
             const det = await this.api(`/${fType}/${fItem.id}`, {
-              append_to_response: "external_ids,alternative_titles",
+              append_to_response:
+                "external_ids,alternative_titles,images,credits,release_dates,content_ratings",
+              include_image_language: "en,null",
             });
             if (isWatchStale()) return;
             if (det && det.id && !det._apiError) ttData = det;
@@ -10165,7 +10432,9 @@ Object.assign(app, {
             : null;
         if (!data) {
           const showPromise = this.api(`/${type}/${id}`, {
-            append_to_response: "external_ids,alternative_titles",
+            append_to_response:
+              "external_ids,alternative_titles,images,credits,release_dates,content_ratings",
+            include_image_language: "en,null",
           });
           const epPromise =
             type === "tv" ? this.fetchSeasonEpisodes(id, season) : null;
@@ -10637,6 +10906,31 @@ Object.assign(app, {
             animeInfo?.animeFormat === "OVA" ||
             animeInfo?.animeFormat === "SPECIAL")),
       );
+      const isStandaloneAniWatch = Boolean(
+        String(id || "").startsWith("ani_") ||
+        this.currentShow?.is_anilist ||
+        this.currentShow?._noTmdb,
+      );
+      this.watchState.isParentSpecial = Boolean(
+        !isStandaloneAniWatch &&
+        (activeSpecialEp ||
+          (activeHybrid && activeHybrid._isSpecialGroup) ||
+          Number(dispSeason) === 0),
+      );
+      this.watchState.specialSeasonName =
+        activeHybrid && activeHybrid.name
+          ? activeHybrid.name
+          : (this.currentShow?.seasons || []).find(
+              (s) => Number(s.season_number) === Number(dispSeason),
+            )?.name || "Specials";
+      this.watchState.seasonCardName =
+        activeHybrid && activeHybrid.name && activeHybrid.name.trim()
+          ? activeHybrid.name.trim()
+          : (
+              (this.currentShow?.seasons || []).find(
+                (s) => Number(s.season_number) === Number(dispSeason),
+              )?.name || ""
+            ).trim() || "Season " + dispSeason;
       let cleanEpName = null;
       if (isSpecialWatch) {
         const specEpName = this._cleanEpName(activeSpecialEp?.name);
@@ -10764,6 +11058,14 @@ Object.assign(app, {
             this.watchState.seasonEpList[
               this.watchState.seasonEpList.length - 1
             ];
+          this._watchEpList = epsList;
+          this._watchCurrentEp =
+            epsList.find((e) => e.episode_number === this.watchState.episode) ||
+            epsList[0] ||
+            null;
+        } else {
+          this._watchEpList = [];
+          this._watchCurrentEp = null;
         }
         epSel.innerHTML = epsList
           .map((e) => {
@@ -10835,6 +11137,16 @@ Object.assign(app, {
         const el = this.$g(k);
         if (el) el.style.display = "none";
       });
+      const cBtn = this.$g("w-cast-btn");
+      if (cBtn) cBtn.style.display = "";
+      this._watchEpList = [];
+      this._watchCurrentEp = null;
+    }
+    if (type === "tv" || type === "series" || type === "show") {
+      const cBtn = this.$g("w-cast-btn");
+      if (cBtn) cBtn.style.display = "none";
+      const mBtn = this.$g("w-menu-btn");
+      if (mBtn) mBtn.style.display = "";
     }
     const autoNextRow = this.$g("w-auto-next-row");
     if (autoNextRow)
@@ -10842,7 +11154,14 @@ Object.assign(app, {
         type === "tv" || type === "series" || type === "show" ? "flex" : "none";
     const autoNextChk = this.$g("w-auto-next-toggle");
     if (autoNextChk) autoNextChk.checked = this.autoNextEnabled !== false;
-    this.renderWatchTitle(headerText, watchEpPrefix || "");
+    this.renderWatchLogoOrTitle(this.currentShow, type, id, title);
+    this.renderWatchInfoBar(
+      this.currentShow,
+      type,
+      this.watchState.season,
+      this.watchState.episode,
+      this._watchCurrentEp,
+    );
     if (isWatchStale()) return;
     document.title = headerText;
     const url =
@@ -10900,6 +11219,768 @@ Object.assign(app, {
       histEntry.last_hybrid_season = cardSNum;
     histEntry.watchedAt = Date.now();
     this.setHistory(hist);
+  },
+  _watchDrawerMode: null,
+  _watchCastViewMode: "min",
+  isWatchDescOpen: function (kind) {
+    return this.$storeGet("watch_" + kind + "_open", true) !== false;
+  },
+  isWatchRightOpen: function () {
+    return this.$storeGet("watch_right_open", true) !== false;
+  },
+  toggleWatchRight: function () {
+    const next = !this.isWatchRightOpen();
+    this.$storeSet("watch_right_open", next);
+    const bodyEl = this.$g("w-info-right-body");
+    const trigEl = this.$g("w-ep-se") || this.$g("w-movie-details-toggle");
+    if (bodyEl) bodyEl.classList.toggle("is-collapsed", !next);
+    if (trigEl) trigEl.classList.toggle("is-open", next);
+    if (next) requestAnimationFrame(() => this.fitWatchDescToViewport());
+  },
+  toggleWatchDesc: function (kind) {
+    const next = !this.isWatchDescOpen(kind);
+    this.$storeSet("watch_" + kind + "_open", next);
+    const txtEl = this.$g(kind === "ep" ? "w-ep-desc" : "w-movie-ov-text");
+    const trigEl = this.$g(kind === "ep" ? "w-ep-title" : "w-movie-ov-toggle");
+    if (txtEl) txtEl.classList.toggle("is-collapsed", !next);
+    if (trigEl) trigEl.classList.toggle("is-open", next);
+    if (next) requestAnimationFrame(() => this.fitWatchDescToViewport());
+  },
+  fitWatchDescToViewport: function () {
+    const el = this.$g("w-ep-desc") || this.$g("w-movie-ov-text");
+    if (!el || el.classList.contains("is-collapsed")) return;
+    if (!this._watchDescResizeBound) {
+      this._watchDescResizeBound = true;
+      const onRefit = () => {
+        if (this.currentView === "watch")
+          requestAnimationFrame(() => this.fitWatchDescToViewport());
+      };
+      window.addEventListener("resize", onRefit, { passive: true });
+      window.addEventListener("orientationchange", onRefit, { passive: true });
+    }
+    const isLand = window.innerWidth > window.innerHeight;
+    const rBody = this.$g("w-info-right-body");
+    if (!isLand) {
+      el.style.webkitLineClamp = "";
+      el.style.lineClamp = "";
+      el.style.maxHeight = "";
+      if (rBody) rBody.style.maxHeight = "";
+      return;
+    }
+    el.style.maxHeight = "";
+    const rect = el.getBoundingClientRect();
+    const lh = parseFloat(window.getComputedStyle(el).lineHeight) || 14;
+    const avail = Math.max(0, window.innerHeight - rect.top - 8);
+    const lines = Math.max(1, Math.min(4, Math.floor(avail / lh)));
+    el.style.webkitLineClamp = String(lines);
+    el.style.lineClamp = String(lines);
+    if (rBody && !rBody.classList.contains("is-collapsed")) {
+      const rRect = rBody.getBoundingClientRect();
+      rBody.style.maxHeight =
+        Math.max(0, window.innerHeight - rRect.top - 8) + "px";
+    }
+  },
+  renderWatchLogoOrTitle: function (show, type, id, title) {
+    const wt = this.$g("w-title");
+    if (!wt) return;
+    const allowLogo = !this.uiPrefs || this.uiPrefs.titleLogo !== false;
+    const logos = show?.images?.logos || [];
+    const chosenLogo =
+      logos.find((l) => l.iso_639_1 === "en") ||
+      logos.find((l) => !l.iso_639_1) ||
+      logos[0];
+    const tvdbId = show?.external_ids?.tvdb_id || "";
+    const safeT = String(title || "")
+      .replace(/\\/g, "\\\\")
+      .replace(/'/g, "\\'")
+      .replace(/"/g, "&quot;");
+    const applyLogo = (url, errJs = null) => {
+      wt.innerHTML = this.buildLogoImgHtml(
+        url,
+        title,
+        "watch-title-logo",
+        errJs,
+      );
+      this.markImgsLoaded(wt.querySelectorAll("img"));
+    };
+    wt.classList.remove("is-long", "is-extra-long");
+    if (allowLogo && chosenLogo && chosenLogo.file_path) {
+      applyLogo(
+        this.getImg(chosenLogo.file_path, "logo"),
+        "app.handleLogoError(this,'" +
+          type +
+          "','" +
+          id +
+          "','" +
+          tvdbId +
+          "','" +
+          safeT +
+          "');",
+      );
+    } else if (
+      allowLogo &&
+      (String(id).startsWith("ani_") || show?.is_anilist || show?._noTmdb)
+    ) {
+      wt.textContent = title || "";
+      this.fetchAnimeParentLogo(show, title)
+        .then((pLogo) => {
+          if (
+            this.currentView !== "watch" ||
+            String(this.watchState?.id) !== String(id)
+          )
+            return;
+          if (
+            pLogo?.file_path &&
+            (!this.uiPrefs || this.uiPrefs.titleLogo !== false)
+          ) {
+            applyLogo(this.getImg(pLogo.file_path, "logo"));
+          } else {
+            wt.textContent = title || "";
+          }
+        })
+        .catch(() => {
+          wt.textContent = title || "";
+        });
+    } else if (allowLogo && id && !String(id).startsWith("ani_")) {
+      wt.textContent = title || "";
+      this.getFanartLogo(type, id, tvdbId)
+        .then((fUrl) => {
+          if (
+            this.currentView !== "watch" ||
+            String(this.watchState?.id) !== String(id)
+          )
+            return;
+          if (fUrl && (!this.uiPrefs || this.uiPrefs.titleLogo !== false))
+            applyLogo(fUrl);
+          else wt.textContent = title || "";
+        })
+        .catch(() => {
+          wt.textContent = title || "";
+        });
+    } else {
+      wt.textContent = title || "";
+    }
+  },
+  _formatWatchAirDate: function (d) {
+    if (!d) return "";
+    const dt = new Date(String(d) + "T00:00:00");
+    if (isNaN(dt.getTime())) return String(d);
+    return dt.toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  },
+  _resolveWatchTvSources: function (show) {
+    const uniq = (arr) =>
+      [
+        ...new Set(
+          (arr || [])
+            .map((x) => (typeof x === "string" ? x : x && x.name) || "")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ),
+      ].slice(0, 3);
+    const isAni = Boolean(
+      this.watchState?.isAnime ||
+      show?.isAnime ||
+      show?.is_anilist ||
+      this.isAnimeItem(show),
+    );
+    if (isAni) {
+      const aniId = this.watchState?.aniId;
+      const showId = String(show?.id || this.watchState?.id || "");
+      const sNum = this.watchState?.season || 1;
+      const aniInfo = this.getShowAnimeInfo
+        ? this.getShowAnimeInfo(showId, sNum) ||
+          this.getShowAnimeInfo(showId, 1)
+        : null;
+      const chain = aniInfo?.sequelChain || [];
+      if (aniId && Array.isArray(chain) && chain.length > 0) {
+        const match = chain.find((e) => e && Number(e.id) === Number(aniId));
+        if (match && Array.isArray(match.studios) && match.studios.length > 0)
+          return uniq(match.studios);
+      }
+      if (aniId && this.animeCache?.["ani_" + aniId]?.studios?.length) {
+        return uniq(this.animeCache["ani_" + aniId].studios);
+      }
+      const prod = uniq(show?.production_companies);
+      if (prod.length > 0) return prod;
+      if (Array.isArray(show?.studios) && show.studios.length > 0)
+        return uniq(show.studios);
+      if (Array.isArray(aniInfo?.studios) && aniInfo.studios.length > 0)
+        return uniq(aniInfo.studios);
+      return [];
+    }
+    const nets = uniq(show?.networks);
+    if (nets.length > 0) return nets;
+    return uniq(show?.production_companies);
+  },
+  renderWatchInfoBar: function (show, type, season, episode, epObj) {
+    const bar = this.$g("w-info-bar");
+    if (!bar) return;
+    const esc = (s) =>
+      String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    const isTv = type === "tv" || type === "series" || type === "show";
+    if (isTv) {
+      const epName =
+        this._cleanEpName(epObj?.name) ||
+        "Episode " + (this.watchState?.dispEp || episode);
+      const descOpen = this.isWatchDescOpen("ep");
+      const epOverview = (epObj?.overview || "").trim();
+      const tierCls =
+        epName.length > 68
+          ? " is-extra-long"
+          : epName.length > 36
+            ? " is-long"
+            : "";
+      const openCls = descOpen ? " is-open" : "";
+      const colCls = descOpen ? "" : " is-collapsed";
+      const dS =
+        this.watchState?.dispSeason !== null &&
+        this.watchState?.dispSeason !== undefined
+          ? this.watchState.dispSeason
+          : season;
+      const dE = this.watchState?.dispEp || episode;
+      const isStandaloneAni = Boolean(
+        String(show?.id || this.watchState?.id || "").startsWith("ani_") ||
+        show?.is_anilist ||
+        show?._noTmdb,
+      );
+      const isParentSpec = Boolean(
+        !isStandaloneAni &&
+        (this.watchState?.isParentSpecial || Number(dS) === 0),
+      );
+      const isStandaloneOva = Boolean(
+        !isStandaloneAni &&
+        !isParentSpec &&
+        ["OVA", "SPECIAL", "Special"].includes(
+          show?.format || show?.type || this.watchState?.animeFormat,
+        ),
+      );
+      const hideWatchSe = isStandaloneAni || isStandaloneOva;
+      const isGenericEpName = /^episode\s+\d+$/i.test(epName);
+      const rawSeasonName =
+        (this.watchState?.seasonCardName || "").trim() || "Season " + dS;
+      const hideEpNum = isParentSpec || isGenericEpName;
+      const sCardName = hideEpNum
+        ? rawSeasonName
+        : /^season\s+\d+$/i.test(rawSeasonName)
+          ? "S" + dS
+          : rawSeasonName;
+      const seRawLen = hideEpNum
+        ? sCardName.length
+        : sCardName.length + 3 + String("E" + dE).length;
+      const seTierCls =
+        seRawLen > 42 ? " is-extra-long" : seRawLen > 24 ? " is-long" : "";
+      const seDisplayName = isParentSpec
+        ? this.watchState?.specialSeasonName || rawSeasonName
+        : sCardName;
+      const seInnerHtml = hideEpNum
+        ? '<span class="w-ep-se-name">' + esc(seDisplayName) + "</span>"
+        : '<span class="w-ep-se-name">' +
+          esc(seDisplayName) +
+          '</span><span class="w-meta-dot">&bull;</span><span class="w-ep-se-num">E' +
+          dE +
+          "</span>";
+      const rightOpen = this.isWatchRightOpen();
+      const rightOpenCls = rightOpen ? " is-open" : "";
+      const rightColCls = rightOpen ? "" : " is-collapsed";
+      const seHtml = hideWatchSe
+        ? ""
+        : '<div class="w-ep-se w-right-toggle' +
+          seTierCls +
+          rightOpenCls +
+          '" id="w-ep-se" onclick="app.toggleWatchRight()">' +
+          seInnerHtml +
+          "</div>";
+      const metaParts = [];
+      if (epObj?.air_date)
+        metaParts.push(
+          "<span>" + this._formatWatchAirDate(epObj.air_date) + "</span>",
+        );
+      if (epObj?.vote_average && Number(epObj.vote_average) > 0)
+        metaParts.push(
+          '<span class="w-meta-rating">' +
+            STAR_SVG(10, 10, "#f5c518") +
+            "<span>" +
+            Number(epObj.vote_average).toFixed(1) +
+            "</span></span>",
+        );
+      const tvSources = this._resolveWatchTvSources(show);
+      const srcHtml =
+        tvSources.length > 0
+          ? '<div class="w-ep-source" id="w-ep-source">' +
+            tvSources
+              .map((s) => "<span>" + esc(s) + "</span>")
+              .join('<span class="w-meta-dot">&bull;</span>') +
+            "</div>"
+          : "";
+      const descHtml = epOverview
+        ? '<div class="w-ep-desc' +
+          colCls +
+          '" id="w-ep-desc">' +
+          esc(epOverview) +
+          "</div>"
+        : "";
+      bar.className = "watch-info-bar is-tv";
+      bar.innerHTML =
+        '<div class="w-info-left"><div class="w-ep-title' +
+        tierCls +
+        openCls +
+        '" id="w-ep-title" onclick="app.toggleWatchDesc(\'ep\')">' +
+        esc(epName) +
+        "</div>" +
+        descHtml +
+        '</div><div class="w-info-right">' +
+        seHtml +
+        '<div class="w-info-right-body' +
+        rightColCls +
+        '" id="w-info-right-body"><div class="w-ep-meta" id="w-ep-meta">' +
+        metaParts.join('<span class="w-meta-dot">&bull;</span>') +
+        "</div>" +
+        srcHtml +
+        "</div></div>";
+    } else {
+      const ovOpen = this.isWatchDescOpen("movie");
+      const ovText = (show?.overview || "").trim();
+      const openCls = ovOpen ? " is-open" : "";
+      const colCls = ovOpen ? "" : " is-collapsed";
+      const mYear = this.getItemYear(show);
+      const mCountry = this.getCountryCode(show) || "";
+      const mScore =
+        show?.vote_average && Number(show.vote_average) > 0
+          ? '<span class="w-meta-rating">' +
+            STAR_SVG(10, 10, "#f5c518") +
+            "<span>" +
+            Number(show.vote_average).toFixed(1) +
+            "</span></span>"
+          : "";
+      const metaParts = [
+        mYear ? "<span>" + mYear + "</span>" : "",
+        mCountry ? "<span>" + mCountry + "</span>" : "",
+        mScore,
+      ].filter(Boolean);
+      let cert = "";
+      if (show?.release_dates?.results) {
+        const us = show.release_dates.results.find(
+          (r) => r.iso_3166_1 === "US",
+        );
+        if (us && us.release_dates) {
+          const cr = us.release_dates.find((d) => d.certification);
+          if (cr) cert = cr.certification;
+        }
+      }
+      if (cert)
+        metaParts.push(
+          '<span class="si-rating-badge w-rating-badge">' +
+            esc(cert) +
+            "</span>",
+        );
+      const crewList = Array.isArray(show?.credits?.crew)
+        ? show.credits.crew
+        : [];
+      let dirNames = [
+        ...new Set(
+          crewList
+            .filter((c) => c && c.job === "Director" && c.name)
+            .map((c) => String(c.name).trim())
+            .filter(Boolean),
+        ),
+      ].slice(0, 2);
+      if (dirNames.length === 0) {
+        const wPri = crewList.filter(
+          (c) =>
+            c && /^(?:writer|screenplay|story)\b/i.test(c.job || "") && c.name,
+        );
+        const wAll =
+          wPri.length > 0
+            ? wPri
+            : crewList.filter((c) => c && c.department === "Writing" && c.name);
+        dirNames = [
+          ...new Set(wAll.map((c) => String(c.name).trim()).filter(Boolean)),
+        ].slice(0, 2);
+      }
+      const compNames = [
+        ...new Set(
+          (show?.production_companies || [])
+            .map((c) => String(c?.name || "").trim())
+            .filter(Boolean),
+        ),
+      ].slice(0, 3);
+      const dirHtml =
+        dirNames.length > 0
+          ? '<div class="w-movie-dir" id="w-movie-dir">' +
+            dirNames
+              .map((d) => "<span>" + esc(d) + "</span>")
+              .join('<span class="w-meta-dot">&bull;</span>') +
+            "</div>"
+          : "";
+      const compHtml =
+        compNames.length > 0
+          ? '<div class="w-movie-company" id="w-movie-company">' +
+            compNames
+              .map((c) => "<span>" + esc(c) + "</span>")
+              .join('<span class="w-meta-dot">&bull;</span>') +
+            "</div>"
+          : "";
+      const rightOpen = this.isWatchRightOpen();
+      const rightOpenCls = rightOpen ? " is-open" : "";
+      const rightColCls = rightOpen ? "" : " is-collapsed";
+      const ovHtml = ovText
+        ? '<div class="w-movie-ov-text' +
+          colCls +
+          '" id="w-movie-ov-text">' +
+          esc(ovText) +
+          "</div>"
+        : "";
+      bar.className = "watch-info-bar is-movie";
+      bar.innerHTML =
+        '<div class="w-info-left"><div class="w-movie-ov-toggle' +
+        openCls +
+        '" id="w-movie-ov-toggle" onclick="app.toggleWatchDesc(\'movie\')">Overview</div>' +
+        ovHtml +
+        '</div><div class="w-info-right"><div class="w-movie-details-toggle w-right-toggle' +
+        rightOpenCls +
+        '" id="w-movie-details-toggle" onclick="app.toggleWatchRight()">Details</div><div class="w-info-right-body' +
+        rightColCls +
+        '" id="w-info-right-body"><div class="w-movie-meta" id="w-movie-meta">' +
+        metaParts.join('<span class="w-meta-dot">&bull;</span>') +
+        "</div>" +
+        dirHtml +
+        compHtml +
+        "</div></div>";
+    }
+    requestAnimationFrame(() => this.fitWatchDescToViewport());
+  },
+  closeWatchDrawer: function () {
+    this._watchDrawerMode = null;
+    const layout = this.$g("w-layout");
+    const drawer = this.$g("w-side-drawer");
+    if (layout) layout.classList.remove("drawer-open");
+    if (drawer) {
+      drawer.classList.remove("active");
+      clearTimeout(this._watchDrawerCloseTimer);
+      this._watchDrawerCloseTimer = setTimeout(() => {
+        if (
+          !this._watchDrawerMode &&
+          drawer &&
+          !drawer.classList.contains("active")
+        ) {
+          drawer.classList.remove("is-cast-drawer");
+          drawer.innerHTML = "";
+        }
+      }, 240);
+    }
+    const mBtn = this.$g("w-menu-btn");
+    const cBtn = this.$g("w-cast-btn");
+    if (mBtn) mBtn.classList.remove("drawer-active");
+    if (cBtn) cBtn.classList.remove("drawer-active");
+    requestAnimationFrame(() => this.fitWatchDescToViewport());
+  },
+  toggleWatchDrawer: function (mode) {
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
+    if (this._watchDrawerMode === mode) {
+      this.closeWatchDrawer();
+      return;
+    }
+    clearTimeout(this._watchDrawerCloseTimer);
+    const isPortDrawer = Boolean(
+      window.matchMedia && window.matchMedia("(orientation: portrait)").matches,
+    );
+    if (isPortDrawer) {
+      const srvPanel = this.$g("w-server-panel");
+      if (srvPanel) srvPanel.classList.remove("active");
+      const gBtn = this.$g("w-gear-btn");
+      if (gBtn) gBtn.classList.remove("drawer-active");
+    }
+    this._watchDrawerMode = mode;
+    if (mode === "cast") this._watchCastViewMode = "min";
+    if (mode === "ep") this.renderWatchEpDrawer();
+    else if (mode === "cast") this.renderWatchCastDrawer();
+    const layout = this.$g("w-layout");
+    const drawer = this.$g("w-side-drawer");
+    if (layout) layout.classList.add("drawer-open");
+    if (drawer) {
+      void drawer.offsetWidth;
+      drawer.classList.add("active");
+    }
+    const mBtn = this.$g("w-menu-btn");
+    const cBtn = this.$g("w-cast-btn");
+    if (mBtn) mBtn.classList.toggle("drawer-active", mode === "ep");
+    if (cBtn) cBtn.classList.toggle("drawer-active", mode === "cast");
+    requestAnimationFrame(() => this.fitWatchDescToViewport());
+  },
+  syncWatchDrawerArrows: function () {
+    const list = this.$g("w-drawer-list");
+    const prev = document.querySelector("#w-side-drawer .w-drawer-arrow-prev");
+    const next = document.querySelector("#w-side-drawer .w-drawer-arrow-next");
+    if (!list || !prev || !next) return;
+    const isPort =
+      window.matchMedia && window.matchMedia("(orientation: portrait)").matches;
+    const pos = isPort ? list.scrollLeft : list.scrollTop;
+    const max = isPort
+      ? list.scrollWidth - list.clientWidth
+      : list.scrollHeight - list.clientHeight;
+    const atStart = pos <= 2;
+    const atEnd = max <= 2 || pos >= max - 2;
+    prev.classList.toggle("is-edge-hidden", atStart);
+    next.classList.toggle("is-edge-hidden", atEnd);
+    const wrap = list.parentElement;
+    if (wrap && wrap.classList.contains("w-drawer-scroll-wrap")) {
+      wrap.classList.toggle("at-start", atStart);
+      wrap.classList.toggle("at-end", atEnd);
+    }
+  },
+  scrollWatchDrawer: function (dir) {
+    const list = this.$g("w-drawer-list");
+    if (!list) return;
+    const isPort =
+      window.matchMedia && window.matchMedia("(orientation: portrait)").matches;
+    if (isPort) list.scrollBy({ left: dir * 220, behavior: "smooth" });
+    else list.scrollBy({ top: dir * 220, behavior: "smooth" });
+  },
+  renderWatchEpDrawer: function () {
+    const drawer = this.$g("w-side-drawer");
+    if (!drawer) return;
+    drawer.classList.remove("is-cast-drawer");
+    const sSelSrc = this.$g("w-season-sel");
+    const selOpts = sSelSrc ? sSelSrc.innerHTML : "";
+    const isList = this.seasonViewMode === "list";
+    const viewIcon = isList ? GRID_VIEW_SVG : LIST_VIEW_SVG;
+    const browse = this._watchBrowseSeason;
+    const eps = Array.isArray(browse ? browse.eps : this._watchEpList)
+      ? browse
+        ? browse.eps
+        : this._watchEpList
+      : [];
+    const curEp = this.watchState?.episode;
+    const id = this.watchState?.id;
+    const playingS = this.watchState?.season;
+    const targetS = browse ? browse.tmdbSeason : playingS;
+    const dS = browse
+      ? browse.dispSeason
+      : this.watchState?.dispSeason !== null &&
+          this.watchState?.dispSeason !== undefined
+        ? this.watchState.dispSeason
+        : playingS;
+    const targetHyb = browse
+      ? browse.hybridSeason
+      : this.showSeasons
+        ? this.showSeasons[id]
+        : null;
+    const isSameSeason =
+      !browse ||
+      (Number(browse.tmdbSeason) === Number(playingS) &&
+        (!browse.hybridSeason ||
+          Number(browse.hybridSeason) ===
+            Number(this.showSeasons?.[id] || playingS)));
+    const isStandaloneAni = Boolean(
+      String(id || "").startsWith("ani_") ||
+      this.currentShow?.is_anilist ||
+      this.currentShow?._noTmdb,
+    );
+    const isSpecialList = Boolean(
+      isStandaloneAni ||
+      (browse ? browse.isSpecial : this.watchState?.isParentSpecial) ||
+      Number(dS) === 0 ||
+      ["OVA", "SPECIAL", "Special"].includes(
+        this.currentShow?.format ||
+          this.currentShow?.type ||
+          this.watchState?.animeFormat,
+      ),
+    );
+    const esc = (s) =>
+      String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    const hybArg =
+      targetHyb !== null && targetHyb !== undefined ? "," + targetHyb : "";
+    const cards = eps
+      .map((e) => {
+        const isCur = isSameSeason && e.episode_number === curEp;
+        const cls = "ep-card w-ep-drawer-card" + (isCur ? " is-current" : "");
+        const epDispNum =
+          browse && browse.isSpecial && e._relEp ? e._relEp : e.episode_number;
+        const epName = this._cleanEpName(e.name) || "Episode " + epDispNum;
+        const cardTitle = isSpecialList
+          ? esc(epName)
+          : "S" + dS + " E" + epDispNum + " - " + esc(epName);
+        const still = e.still_path ? this.getImg(e.still_path, "still") : "";
+        const imgHtml = still
+          ? '<img class="ep-img loaded" src="' +
+            still +
+            '" loading="lazy" alt="">'
+          : "";
+        const metaParts = [];
+        if (e.runtime) metaParts.push("<span>" + e.runtime + "m</span>");
+        if (e.air_date)
+          metaParts.push(
+            "<span>" + this._formatWatchAirDate(e.air_date) + "</span>",
+          );
+        const ratingHtml =
+          e.vote_average && Number(e.vote_average) > 0
+            ? (metaParts.length
+                ? '<span class="ep-rating-sep w-meta-dot">&bull;</span>'
+                : "") +
+              '<span class="ep-rating w-meta-rating">' +
+              STAR_SVG(10, 10, "#f5c518") +
+              "<span>" +
+              Number(e.vote_average).toFixed(1) +
+              "</span></span>"
+            : "";
+        const desc = e.overview
+          ? '<div class="ep-desc">' + esc(e.overview) + "</div>"
+          : "";
+        return (
+          '<div class="' +
+          cls +
+          '" onclick="app.openWatch(\'' +
+          id +
+          "','tv'," +
+          targetS +
+          "," +
+          e.episode_number +
+          ",false,true" +
+          hybArg +
+          ')">' +
+          imgHtml +
+          '<div class="ep-info"><div class="ep-title-row"><div class="ep-title">' +
+          cardTitle +
+          '</div></div><div class="ep-meta">' +
+          metaParts.join('<span class="w-meta-dot">&bull;</span>') +
+          ratingHtml +
+          "</div>" +
+          desc +
+          "</div></div>"
+        );
+      })
+      .join("");
+    const prevBtn =
+      '<button type="button" class="w-drawer-arrow w-drawer-arrow-prev is-edge-hidden" onclick="app.scrollWatchDrawer(-1)" aria-label="Scroll Back"><span class="w-arr-v">' +
+      EXPAND_UP_SVG(16) +
+      '</span><span class="w-arr-h">' +
+      SCROLL_ARROW_LEFT_SVG +
+      "</span></button>";
+    const nextBtn =
+      '<button type="button" class="w-drawer-arrow w-drawer-arrow-next" onclick="app.scrollWatchDrawer(1)" aria-label="Scroll Forward"><span class="w-arr-v">' +
+      EXPAND_DOWN_SVG(16) +
+      '</span><span class="w-arr-h">' +
+      SCROLL_ARROW_RIGHT_SVG +
+      "</span></button>";
+    drawer.innerHTML =
+      '<div class="w-drawer-header"><select class="w-drawer-season-sel" id="w-drawer-season-sel" onchange="app.watchChangeSeason(this.value)">' +
+      selOpts +
+      '</select><button type="button" class="w-drawer-view-btn" onclick="app.toggleSeasonViewMode()" title="Toggle Grid/List">' +
+      viewIcon +
+      '</button></div><div class="w-drawer-scroll-wrap">' +
+      prevBtn +
+      '<div class="w-drawer-list w-ep-drawer-list" id="w-drawer-list" onscroll="app.syncWatchDrawerArrows()">' +
+      cards +
+      "</div>" +
+      nextBtn +
+      "</div>";
+    const dSel = this.$g("w-drawer-season-sel");
+    if (dSel)
+      dSel.value = browse ? browse.selVal : sSelSrc ? sSelSrc.value : "";
+    requestAnimationFrame(() => {
+      const listEl = this.$g("w-drawer-list");
+      const curCard = drawer.querySelector(".w-ep-drawer-card.is-current");
+      if (listEl && curCard) {
+        const isPort =
+          window.matchMedia &&
+          window.matchMedia("(orientation: portrait)").matches;
+        if (isPort)
+          listEl.scrollLeft = Math.max(
+            0,
+            curCard.offsetLeft - (listEl.clientWidth - curCard.offsetWidth) / 2,
+          );
+        else
+          listEl.scrollTop = Math.max(
+            0,
+            curCard.offsetTop -
+              (listEl.clientHeight - curCard.offsetHeight) / 2,
+          );
+      }
+      this.syncWatchDrawerArrows();
+    });
+  },
+  toggleWatchCastViewMode: function () {
+    this._watchCastViewMode = this._watchCastViewMode === "pic" ? "min" : "pic";
+    this.renderWatchCastDrawer();
+  },
+  renderWatchCastDrawer: function () {
+    const drawer = this.$g("w-side-drawer");
+    if (!drawer) return;
+    drawer.classList.add("is-cast-drawer");
+    const isPic = this._watchCastViewMode === "pic";
+    const cast = (this.currentShow?.credits?.cast || []).slice(0, 20);
+    const esc = (s) =>
+      String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    const chevCls = isPic ? " is-open" : "";
+    const cards = cast
+      .map((c) => {
+        const nm = esc(c.name || "");
+        const role = esc(c.character || "");
+        const imgHtml = isPic
+          ? '<div class="si-cast-img-wrap">' +
+            (c.profile_path
+              ? '<img class="si-cast-img loaded" src="' +
+                this.getImg(c.profile_path, "profile") +
+                '" loading="lazy" alt="">'
+              : CAST_PLACEHOLDER_SVG) +
+            "</div>"
+          : "";
+        return (
+          '<div class="si-cast-card w-cast-card" onclick="app.openPerson(\'' +
+          c.id +
+          "')\">" +
+          imgHtml +
+          '<div class="si-cast-meta"><div class="si-cast-name">' +
+          nm +
+          '</div><div class="si-cast-role">' +
+          role +
+          "</div></div></div>"
+        );
+      })
+      .join("");
+    const listCls =
+      "si-cast-row w-drawer-list w-cast-drawer-list " +
+      (isPic ? "mode-pic" : "mode-min");
+    const prevBtn =
+      '<button type="button" class="w-drawer-arrow w-drawer-arrow-prev is-edge-hidden" onclick="app.scrollWatchDrawer(-1)" aria-label="Scroll Back"><span class="w-arr-v">' +
+      EXPAND_UP_SVG(16) +
+      '</span><span class="w-arr-h">' +
+      SCROLL_ARROW_LEFT_SVG +
+      "</span></button>";
+    const nextBtn =
+      '<button type="button" class="w-drawer-arrow w-drawer-arrow-next" onclick="app.scrollWatchDrawer(1)" aria-label="Scroll Forward"><span class="w-arr-v">' +
+      EXPAND_DOWN_SVG(16) +
+      '</span><span class="w-arr-h">' +
+      SCROLL_ARROW_RIGHT_SVG +
+      "</span></button>";
+    drawer.innerHTML =
+      '<div class="w-drawer-header"><div class="si-cast-toggle-title w-cast-toggle-title' +
+      chevCls +
+      '" onclick="app.toggleWatchCastViewMode()"><span>Cast</span><span class="si-cast-toggle-icon">' +
+      EXPAND_DOWN_SVG(16) +
+      '</span></div></div><div class="w-drawer-scroll-wrap">' +
+      prevBtn +
+      '<div class="' +
+      listCls +
+      '" id="w-drawer-list" onscroll="app.syncWatchDrawerArrows()">' +
+      cards +
+      "</div>" +
+      nextBtn +
+      "</div>";
+    requestAnimationFrame(() => this.syncWatchDrawerArrows());
   },
   renderWatchTitle: function (headerText, epPrefix = "") {
     const wt = this.$g("w-title");

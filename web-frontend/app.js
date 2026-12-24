@@ -740,6 +740,38 @@ var app = {
         sData.aggregate_credits.cast.length > 0
           ? sData.aggregate_credits.cast
           : d.credits?.cast || [];
+      const rawCrew = Array.isArray(d.credits?.crew) ? d.credits.crew : [];
+      const dirCrew = rawCrew
+        .filter((c) => c && c.job === "Director")
+        .slice(0, 4);
+      const mainWriteCrew = rawCrew
+        .filter((c) => c && /^(?:writer|screenplay|story)\b/i.test(c.job || ""))
+        .slice(0, 8);
+      const otherCrew = rawCrew
+        .filter(
+          (c) =>
+            c &&
+            c.job !== "Director" &&
+            !/^(?:writer|screenplay|story)\b/i.test(c.job || "") &&
+            (c.department === "Directing" ||
+              c.department === "Writing" ||
+              /^(?:characters?|creator)\b/i.test(c.job || "")),
+        )
+        .slice(0, 6);
+      const crewSeen = new Set();
+      const mergedCrew = [];
+      dirCrew.concat(mainWriteCrew, otherCrew).forEach((c) => {
+        const k = `${c.id || c.name}_${c.job || ""}`;
+        if (!crewSeen.has(k)) {
+          crewSeen.add(k);
+          mergedCrew.push({
+            id: c.id,
+            name: c.name,
+            job: c.job,
+            department: c.department,
+          });
+        }
+      });
       sData.credits = {
         cast: rawCast
           .slice(0, 60)
@@ -750,22 +782,7 @@ var app = {
             roles: Array.isArray(c.roles) ? c.roles.slice(0, 5) : undefined,
             profile_path: c.profile_path,
           })),
-        crew: (d.credits?.crew || [])
-          .filter(
-            (c) =>
-              c.job === "Director" ||
-              c.department === "Directing" ||
-              c.job === "Writer" ||
-              c.department === "Writing" ||
-              /^(?:screenplay|story|characters?|creator)\b/i.test(c.job || ""),
-          )
-          .slice(0, 12)
-          .map((c) => ({
-            id: c.id,
-            name: c.name,
-            job: c.job,
-            department: c.department,
-          })),
+        crew: mergedCrew,
       };
     }
     if (sData.images) {
@@ -970,6 +987,11 @@ var app = {
       localStorage.removeItem("sh_dead_ids");
       this.deadIds = new Set();
       localStorage.setItem("str_anime_ver", "v22");
+    }
+    if (localStorage.getItem("str_crew_ver") !== "v2") {
+      localStorage.removeItem("str_c_show");
+      sessionStorage.removeItem("str_c_show");
+      localStorage.setItem("str_crew_ver", "v2");
     }
     for (const type in this.cacheMap) {
       const prop = this.cacheMap[type];
@@ -4289,7 +4311,7 @@ var app = {
           ? " in-custom"
           : "");
     const icon = inCustom
-      ? CHECK_SVG(isHero ? 19 : sz, isHero ? 19 : sz, isHero ? 3.3 : 2.8)
+      ? PLAYLIST_SVG(isHero ? 19 : sz, isHero ? 19 : sz, isHero ? 2.1 : 1.8)
       : inBookmark
         ? STAR_SVG(isHero ? 18 : sz)
         : PLUS_SVG(sz, sz, isHero ? 3.3 : 4);
@@ -5101,7 +5123,9 @@ var app = {
       isPort ? "sh_nav_pos_portrait" : "sh_nav_pos_landscape",
       null,
     );
-    const pos = saved || (isPort ? "top-mid" : "top-right");
+    const validSaved =
+      saved && saved !== "mid-left" && saved !== "mid-right" ? saved : null;
+    const pos = validSaved || (isPort ? "top-mid" : "top-right");
     this.setNavPosition(pos, false, isRot ? "fade" : false);
   },
   setupMinNavIdle: function () {
@@ -5121,30 +5145,7 @@ var app = {
       window.addEventListener(evt, trigger, { passive: true });
     });
   },
-  collapseSideNav: function () {
-    const nav = document.querySelector(".glass-nav");
-    if (!nav) return;
-    if (
-      nav.classList.contains("pos-mid-left") ||
-      nav.classList.contains("pos-mid-right")
-    ) {
-      if (
-        !nav.classList.contains("is-minimized") &&
-        !nav.classList.contains("nav-collapsing")
-      ) {
-        nav.classList.add("nav-collapsing");
-        setTimeout(() => {
-          nav.classList.remove("nav-collapsing");
-          nav.classList.add("is-minimized");
-          nav.classList.remove("is-idle-hidden");
-          const isLeft = nav.classList.contains("pos-mid-left");
-          const btn = this.$g("nav-min-btn");
-          if (btn) btn.innerHTML = isLeft ? "&#9654;" : "&#9664;";
-          this.resetMinNavTimer();
-        }, 180);
-      }
-    }
-  },
+  collapseSideNav: function () {},
   setupNavDrag: function () {
     const nav = document.querySelector(".glass-nav");
     if (!nav) return;
@@ -5173,10 +5174,6 @@ var app = {
         if (justDragged) {
           e.preventDefault();
           e.stopPropagation();
-          return;
-        }
-        if (nav.classList.contains("is-minimized")) {
-          app.restoreNav();
         }
       },
       true,
@@ -5199,10 +5196,8 @@ var app = {
       const base = [
         { id: "top-mid", x: w * 0.5, y: isPort ? 35 : 30 },
         { id: "bottom-mid", x: w * 0.5, y: isPort ? h - 32 : h - 30 },
-        { id: "mid-left", x: 25, y: h * 0.5 },
-        { id: "mid-right", x: w - 25, y: h * 0.5 },
       ];
-      let list = isPort
+      const list = isPort
         ? base
         : [
             { id: "top-left", x: 100, y: 30 },
@@ -5211,13 +5206,7 @@ var app = {
             { id: "bottom-left", x: 100, y: h - 30 },
             base[1],
             { id: "bottom-right", x: w - 100, y: h - 30 },
-            base[2],
-            base[3],
           ];
-      if (nav.classList.contains("pos-mid-left"))
-        list = list.filter((z) => z.id !== "mid-left");
-      else if (nav.classList.contains("pos-mid-right"))
-        list = list.filter((z) => z.id !== "mid-right");
       return list;
     };
     const renderOverlay = () => {
@@ -5231,8 +5220,7 @@ var app = {
       const zones = dragZones.length ? dragZones : getDropZones();
       const midX =
           "left:50%;transform:translateX(-50%);width:200px;height:44px;",
-        sideSz = "width:180px;height:44px;",
-        midY = "top:50%;transform:translateY(-50%);width:34px;height:65px;";
+        sideSz = "width:180px;height:44px;";
       const zoneStyles = {
         "top-mid": `top:10px;${midX}`,
         "top-left": `top:10px;left:15px;${sideSz}`,
@@ -5240,8 +5228,6 @@ var app = {
         "bottom-mid": `bottom:10px;${midX}`,
         "bottom-left": `bottom:10px;left:15px;${sideSz}`,
         "bottom-right": `bottom:10px;right:15px;${sideSz}`,
-        "mid-left": `${midY}left:0;border-radius:0 12px 12px 0;border-left:none;`,
-        "mid-right": `${midY}right:0;border-radius:12px 0 0 12px;border-right:none;`,
       };
       overlay.innerHTML = zones
         .map(
@@ -5323,11 +5309,6 @@ var app = {
         }, 200);
       } else {
         justDragged = false;
-        if (
-          nav.classList.contains("is-minimized") &&
-          Math.hypot(currentX - startX, currentY - startY) < 12
-        )
-          app.restoreNav();
       }
     };
     nav.addEventListener(

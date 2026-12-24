@@ -51,14 +51,6 @@
         onclick="app.goBack()"
       ></button>
       <button
-        type="button"
-        class="nav-btn nav-watch-exp-btn"
-        id="nav-watch-exp-btn"
-        data-icon="watch-nav-exp"
-        onclick="app.toggleWatchNavExpand()"
-        title="Expand"
-      ></button>
-      <button
         class="nav-btn"
         data-icon="home"
         onclick="app.navigate('home')"
@@ -133,22 +125,6 @@
         data-icon="options"
         onclick="app.toggleOptionsSheet()"
       ></button>
-      <button
-        type="button"
-        class="nav-btn nav-col-btn"
-        id="nav-col-btn"
-        data-icon="col-nav"
-        onclick="app.collapseSideNav()"
-        title="Collapse"
-      ></button>
-      <button
-        type="button"
-        class="nav-min-btn"
-        id="nav-min-btn"
-        onclick="app.restoreNav()"
-      >
-        &#9654;
-      </button>
     </nav>
     <div id="app">
       <div id="view-home" class="view active">
@@ -438,7 +414,7 @@
                 background: #ffffff14;
                 border: 1px solid var(--glass-border);
                 padding: 6px 14px;
-                border-radius: 20px;
+                border-radius: 5px;
                 font-size: 0.83rem;
                 color: var(--text-main);
                 display: inline-flex;
@@ -537,34 +513,53 @@
                   </button>
                 </div>
                 <div
-                  id="bookmark-io-actions"
-                  class="list-io-actions"
-                  style="display: none"
+                  style="
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    flex-shrink: 0;
+                  "
                 >
+                  <div
+                    id="bookmark-io-actions"
+                    class="list-io-actions"
+                    style="display: none"
+                  >
+                    <button
+                      type="button"
+                      id="btn-bookmark-import"
+                      class="btn-primary btn-list-io"
+                      data-icon="upload"
+                      onclick="app.triggerListImport('bookmark')"
+                      title="Import Bookmark"
+                    ></button>
+                    <button
+                      type="button"
+                      id="btn-bookmark-export"
+                      class="btn-primary btn-list-io"
+                      data-icon="download"
+                      onclick="app.exportBookmarkList()"
+                      title="Export Bookmark"
+                    ></button>
+                  </div>
                   <button
-                    type="button"
-                    id="btn-bookmark-import"
-                    class="btn-primary btn-list-io"
-                    data-icon="upload"
-                    onclick="app.triggerListImport('bookmark')"
-                    title="Import Bookmark"
-                  ></button>
-                  <button
-                    type="button"
-                    id="btn-bookmark-export"
-                    class="btn-primary btn-list-io"
-                    data-icon="download"
-                    onclick="app.exportBookmarkList()"
-                    title="Export Bookmark"
+                    id="clear-mylist-btn"
+                    class="btn-clear-action"
+                    onclick="app.confirmClearActiveList()"
+                    title="Clear List"
                   ></button>
                 </div>
               </div>
-              <button
-                id="clear-mylist-btn"
-                class="btn-clear-action"
-                onclick="app.confirmClearActiveList()"
-                title="Clear List"
-              ></button>
+              <div
+                id="mylist-count-subtitle"
+                class="mylist-count-subtitle"
+                style="display: none"
+              ></div>
+              <div
+                id="mylist-sort-bar"
+                class="mylist-sort-bar"
+                style="display: none"
+              ></div>
             </div>
           </div>
           <div id="mylist-hub" class="mylist-hub-grid">
@@ -620,6 +615,11 @@
                     <div class="mylist-card-icon" data-icon="star-hub"></div>
                     <div class="mylist-card-title">Bookmark</div>
                   </div>
+                  <span
+                    class="content-rating-badge mylist-count-badge"
+                    id="hub-count-bookmark"
+                    style="display: none"
+                  ></span>
                 </div>
               </div>
               <svg
@@ -647,6 +647,11 @@
                     <div class="mylist-card-icon" data-icon="edit-hub"></div>
                     <div class="mylist-card-title">Custom List</div>
                   </div>
+                  <span
+                    class="content-rating-badge mylist-count-badge"
+                    id="hub-count-custom"
+                    style="display: none"
+                  ></span>
                 </div>
               </div>
               <svg
@@ -741,15 +746,35 @@
         <div class="content-section view-padded">
           <div class="section-header view-header-row">
             <div class="view-header-col">
-              <h2 class="view-title" id="markedaswatched-view-title">
-                Watched
-              </h2>
-              <button
-                id="clear-markedaswatched-btn"
-                class="btn-clear-action"
-                onclick="app.showCustomPrompt('markedaswatched')"
-                title="Clear Marked"
-              ></button>
+              <div
+                style="
+                  display: flex;
+                  align-items: center;
+                  justify-content: space-between;
+                  width: 100%;
+                  gap: 12px;
+                "
+              >
+                <h2 class="view-title" id="markedaswatched-view-title">
+                  Watched
+                </h2>
+                <button
+                  id="clear-markedaswatched-btn"
+                  class="btn-clear-action"
+                  onclick="app.showCustomPrompt('markedaswatched')"
+                  title="Clear Marked"
+                ></button>
+              </div>
+              <div
+                id="markedaswatched-count-subtitle"
+                class="mylist-count-subtitle"
+                style="display: none"
+              ></div>
+              <div
+                id="watched-sort-bar"
+                class="mylist-sort-bar"
+                style="display: none"
+              ></div>
             </div>
           </div>
           <div class="grid-container" id="markedaswatched-grid"></div>
@@ -759,13 +784,30 @@
         <div class="content-section view-padded">
           <div class="section-header view-header-row">
             <div class="view-header-col">
-              <h2 class="view-title" id="history-view-title">Watch History</h2>
-              <button
-                id="clear-history-btn"
-                class="btn-clear-action"
-                onclick="app.showCustomPrompt('history')"
-                title="Clear History"
-              ></button>
+              <div
+                style="
+                  display: flex;
+                  align-items: center;
+                  justify-content: space-between;
+                  width: 100%;
+                  gap: 12px;
+                "
+              >
+                <h2 class="view-title" id="history-view-title">
+                  Watch History
+                </h2>
+                <button
+                  id="clear-history-btn"
+                  class="btn-clear-action"
+                  onclick="app.showCustomPrompt('history')"
+                  title="Clear History"
+                ></button>
+              </div>
+              <div
+                id="history-count-subtitle"
+                class="mylist-count-subtitle"
+                style="display: none"
+              ></div>
             </div>
           </div>
           <div class="grid-container" id="history-grid"></div>
@@ -775,13 +817,28 @@
         <div class="content-section view-padded">
           <div class="section-header view-header-row">
             <div class="view-header-col">
-              <h2 class="view-title">Browsing History</h2>
-              <button
-                id="clear-browsing-btn"
-                class="btn-clear-action"
-                onclick="app.showCustomPrompt('browsing')"
-                title="Clear History"
-              ></button>
+              <div
+                style="
+                  display: flex;
+                  align-items: center;
+                  justify-content: space-between;
+                  width: 100%;
+                  gap: 12px;
+                "
+              >
+                <h2 class="view-title">Browsing History</h2>
+                <button
+                  id="clear-browsing-btn"
+                  class="btn-clear-action"
+                  onclick="app.showCustomPrompt('browsing')"
+                  title="Clear History"
+                ></button>
+              </div>
+              <div
+                id="browsing-count-subtitle"
+                class="mylist-count-subtitle"
+                style="display: none"
+              ></div>
             </div>
           </div>
           <div class="grid-container" id="browsing-grid"></div>
@@ -1322,47 +1379,53 @@
         </div>
       </div>
       <div id="view-watch" class="view">
-        <div class="watch-header">
-          <div class="watch-title" id="w-title"></div>
-        </div>
-        <div id="global-player-container">
-          <div class="fs-interaction-catcher"></div>
-          <div class="watch-controls-bar" id="w-controls-bar"></div>
-          <div class="iframe-container">
-            <div
-              id="w-player-loader"
-              class="dots-loader w-player-loader"
-              style="display: none"
-            >
-              <span class="dot"></span><span class="dot"></span
-              ><span class="dot"></span>
-              <div
-                id="w-player-loader-msg"
-                class="w-player-loader-msg"
-                style="display: none"
-              ></div>
+        <div class="watch-layout" id="w-layout">
+          <div class="watch-main-col" id="w-main-col">
+            <div class="watch-header">
+              <div class="watch-title" id="w-title"></div>
             </div>
-            <iframe
-              id="main-iframe"
-              src=""
-              scrolling="no"
-              referrerpolicy="origin"
-              allow="
-                accelerometer;
-                autoplay;
-                clipboard-write;
-                encrypted-media;
-                gyroscope;
-              "
-            ></iframe>
-            <button
-              type="button"
-              id="w-fs-overlay-btn"
-              class="w-fs-overlay-btn"
-              aria-label="Toggle Fullscreen"
-              onclick="app.toggleFullscreen()"
-            ></button>
+            <div id="global-player-container">
+              <div class="fs-interaction-catcher"></div>
+              <div class="watch-controls-bar" id="w-controls-bar"></div>
+              <div class="iframe-container">
+                <div
+                  id="w-player-loader"
+                  class="dots-loader w-player-loader"
+                  style="display: none"
+                >
+                  <span class="dot"></span><span class="dot"></span
+                  ><span class="dot"></span>
+                  <div
+                    id="w-player-loader-msg"
+                    class="w-player-loader-msg"
+                    style="display: none"
+                  ></div>
+                </div>
+                <iframe
+                  id="main-iframe"
+                  src=""
+                  scrolling="no"
+                  referrerpolicy="origin"
+                  allow="
+                    accelerometer;
+                    autoplay;
+                    clipboard-write;
+                    encrypted-media;
+                    gyroscope;
+                  "
+                ></iframe>
+                <button
+                  type="button"
+                  id="w-fs-overlay-btn"
+                  class="w-fs-overlay-btn"
+                  aria-label="Toggle Fullscreen"
+                  onclick="app.toggleFullscreen()"
+                ></button>
+              </div>
+            </div>
+            <div class="watch-info-bar" id="w-info-bar"></div>
           </div>
+          <div class="watch-side-drawer" id="w-side-drawer"></div>
         </div>
       </div>
     </div>

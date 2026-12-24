@@ -56,6 +56,14 @@ const CHECK_SVG = (w = 13, h = w, sw = 2.8) =>
     sw,
     'style="flex-shrink:0;"',
   );
+const PLAYLIST_SVG = (w = 15, h = w, sw = 1.5) =>
+  svgStroke(
+    '<path d="M4 5h16"/><path d="M10 9.67h10"/><path d="M13 14.33h7"/><path d="M10 19h10"/><polygon points="4 9 9.5 14 4 19" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+    w,
+    h,
+    sw,
+    'style="flex-shrink:0;"',
+  );
 const PLUS_SVG = (w = 13, h = w, sw = 4) =>
   svgStroke(
     '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
@@ -144,12 +152,20 @@ const HERO_PAUSE_SVG = (w = 20, h = w) =>
     'style="flex-shrink:0;"',
   );
 const HERO_INFO_SVG = (w = 20, h = w) =>
-  svgStroke(
-    '<circle cx="12" cy="5.8" r="2" fill="currentColor" stroke="none"/><path d="M12 12.5v7"/>',
+  svgBoxBtn(
+    '<circle cx="12" cy="8.2" r="1.4" fill="currentColor" stroke="none"/><path d="M12 12.2v4.6" stroke-width="2.4"/>',
     w,
     h,
-    3.2,
+    2,
     'style="flex-shrink:0;"',
+  );
+const HERO_DETAILS_SVG = (w = 20, h = w) =>
+  svgStroke(
+    '<rect x="3" y="4" width="4" height="4" fill="currentColor" stroke="none"/><path d="M10 5h11"/><path d="M10 9h11"/><path d="M3 15h11"/><path d="M3 19h11"/><rect x="17" y="14" width="4" height="4" fill="currentColor" stroke="none"/>',
+    w,
+    h,
+    2,
+    'style="flex-shrink:0;stroke-linecap:square;stroke-linejoin:miter;"',
   );
 const EXPAND_LEFT_SVG = (w = 18, h = w) =>
   svgStroke('<path d="m15 18-6-6 6-6"/>', w, h, 2, 'style="flex-shrink:0;"');
@@ -378,6 +394,7 @@ if (typeof window !== "undefined") {
   Object.assign(window, {
     STAR_SVG,
     CHECK_SVG,
+    PLAYLIST_SVG,
     PLUS_SVG,
     TRASH_SVG,
     GRID_VIEW_SVG,
@@ -394,6 +411,7 @@ if (typeof window !== "undefined") {
     HERO_PLAY_SVG,
     HERO_PAUSE_SVG,
     HERO_INFO_SVG,
+    HERO_DETAILS_SVG,
     EXPAND_LEFT_SVG,
     EXPAND_RIGHT_SVG,
     EXPAND_DOWN_SVG,

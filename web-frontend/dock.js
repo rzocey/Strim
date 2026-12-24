@@ -584,12 +584,46 @@ Object.assign(app, {
     this._openHistoryModal(modalId, name, "options_sheet");
   },
   setActiveView(viewId, navKey = null) {
+    if (viewId !== "showinfo" && this.currentView === "showinfo") {
+      this.siReqId = (this.siReqId || 0) + 1;
+      if (this.animeDotsTimer) {
+        clearTimeout(this.animeDotsTimer);
+        this.animeDotsTimer = null;
+      }
+      if (typeof this._clearRetryTimers === "function")
+        this._clearRetryTimers("_siAniRetryTimer", "_siAniCountdownInterval");
+    }
+    if (viewId !== "watch") {
+      const watchEl = this.$g("view-watch");
+      const iframe = this.$g("main-iframe");
+      const hasActiveWatch = Boolean(
+        (watchEl && watchEl.classList.contains("active")) ||
+        this.currentView === "watch" ||
+        (iframe && iframe.src && iframe.src !== "about:blank"),
+      );
+      if (hasActiveWatch) {
+        if (typeof this.resetPlayerIframe === "function")
+          this.resetPlayerIframe();
+        if (typeof this.closeWatchDrawer === "function")
+          this.closeWatchDrawer();
+        const wtClr = this.$g("w-title");
+        const ibClr = this.$g("w-info-bar");
+        if (wtClr) {
+          wtClr.innerHTML = "";
+          wtClr.classList.remove("is-long", "is-extra-long");
+        }
+        if (ibClr) {
+          ibClr.innerHTML = "";
+          ibClr.className = "watch-info-bar";
+        }
+      }
+    }
     document
       .querySelectorAll(".view")
       .forEach((v) => v.classList.remove("active"));
     const targetEl = this.$g(`view-${viewId}`);
     if (targetEl) targetEl.classList.add("active");
-    const btns = document.querySelectorAll(".nav-btn:not(.nav-watch-exp-btn)");
+    const btns = document.querySelectorAll(".nav-btn");
     btns.forEach((btn) => btn.classList.remove("active"));
     if (navKey !== null) {
       const btnMap = { home: 0, explore: 1, mylist: 2, search: 3 };
@@ -600,8 +634,7 @@ Object.assign(app, {
       if (idx !== undefined && btns[idx] && isHomeReady)
         btns[idx].classList.add("active");
     }
-    if (typeof this.syncWatchNavMode === "function")
-      this.syncWatchNavMode(viewId === "watch");
+    document.body.classList.toggle("watch-active", viewId === "watch");
   },
   switchHeaderAnimation: function (activeEl, onSwitch, targetActiveEl = null) {
     if (!activeEl || this._isHeaderSwitching) {
@@ -815,7 +848,6 @@ Object.assign(app, {
     if (gNav) gNav.classList.add("nav-ready");
     this.setupNavDrag();
     this.setupMinNavIdle();
-    this.setupWatchNavIdle();
     window.addEventListener(
       "resize",
       () => {
@@ -891,10 +923,10 @@ Object.assign(app, {
     document.addEventListener("fullscreenchange", () => {
       this.collapseSideNav();
       if (
-        this.currentView === "watch" &&
-        typeof this.syncWatchNavMode === "function"
+        document.fullscreenElement &&
+        typeof this.closeWatchDrawer === "function"
       )
-        this.syncWatchNavMode(true);
+        this.closeWatchDrawer();
     });
     window.addEventListener("popstate", (e) => {
       if (this._closeActiveModal(true)) return;
@@ -1026,10 +1058,14 @@ Object.assign(app, {
       const srvPanel = this.$g("w-server-panel");
       const container = this.$g("global-player-container");
       let changed = false;
+      const isFsClick = Boolean(
+        document.fullscreenElement || document.webkitFullscreenElement,
+      );
       [
         ["#w-ep-panel", "#w-menu-btn", epPanel],
         ["#w-server-panel", "#w-gear-btn", srvPanel],
       ].forEach(([panelSel, btnSel, panelEl]) => {
+        if (panelSel === "#w-server-panel" && !isFsClick) return;
         if (
           !e.target.closest(panelSel) &&
           !e.target.closest(btnSel) &&
@@ -1634,6 +1670,49 @@ Object.assign(app, {
   setBrowsingHistory: function (h) {
     this.setHistoryStore("browsing", h);
   },
+  _formatHistoryDate: function (ts) {
+    const n = Number(ts);
+    if (!n || isNaN(n) || n <= 0) return "Earlier";
+    const d = new Date(n);
+    if (isNaN(d.getTime())) return "Earlier";
+    const months = [
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December",
+    ];
+    return (
+      String(d.getDate()).padStart(2, "0") +
+      " " +
+      months[d.getMonth()] +
+      " " +
+      d.getFullYear()
+    );
+  },
+  _buildDateGroupedHtml: function (items, tsKey, cardFn) {
+    const h = [];
+    let lastLbl = null;
+    for (let i = 0; i < (items || []).length; i++) {
+      const it = items[i];
+      const cardHtml = cardFn(it);
+      if (!cardHtml) continue;
+      const lbl = this._formatHistoryDate(it && it[tsKey]);
+      if (lbl !== lastLbl) {
+        h.push('<div class="history-date-header">' + lbl + "</div>");
+        lastLbl = lbl;
+      }
+      h.push(cardHtml);
+    }
+    return h.join("");
+  },
   loadHistoryView: function (type) {
     const isBrowsing = type === "browsing";
     const tBtn = this.$g("history-switch-titles");
@@ -1641,25 +1720,38 @@ Object.assign(app, {
     if (tBtn) tBtn.classList.toggle("active", !isBrowsing);
     if (bBtn) bBtn.classList.toggle("active", isBrowsing);
     const hist = this.getHistoryStore(type);
+    this._setMyListSubCount(
+      isBrowsing ? "browsing-count-subtitle" : "history-count-subtitle",
+      hist,
+    );
+    const gridId = isBrowsing ? "browsing-grid" : "history-grid";
+    const btnId = isBrowsing ? "clear-browsing-btn" : "clear-history-btn";
+    const grid = this.$g(gridId);
+    const btn = this.$g(btnId);
     if (!isBrowsing) {
-      const grid = this.$g("history-grid");
-      const btn = this.$g("clear-history-btn");
       if (hist.length > 0 && grid) {
         grid.classList.add("cw-wide-grid");
         if (btn) btn.style.display = "inline-flex";
-        grid.innerHTML = hist
-          .map((i) => this.buildContinueWideCard(i))
-          .join("");
+        grid.innerHTML = this._buildDateGroupedHtml(hist, "watchedAt", (i) =>
+          this.buildContinueWideCard(i),
+        );
         this.markImgsLoaded(grid.querySelectorAll("img"));
         this.hydrateContinueWideCards(grid);
         this.hidePageReloadOverlay();
         return;
       }
       if (grid) grid.classList.remove("cw-wide-grid");
+    } else if (hist.length > 0 && grid) {
+      if (btn) btn.style.display = "inline-flex";
+      grid.innerHTML = this._buildDateGroupedHtml(hist, "browsedAt", (i) =>
+        this.buildCard(i, i.media_type, "browsing"),
+      );
+      this.hidePageReloadOverlay();
+      return;
     }
     this.renderGridList(
-      isBrowsing ? "browsing-grid" : "history-grid",
-      isBrowsing ? "clear-browsing-btn" : "clear-history-btn",
+      gridId,
+      btnId,
       hist,
       `${isBrowsing ? "Browsing" : "Watch"} history is empty.`,
       isBrowsing ? "browsing" : true,
@@ -1713,6 +1805,7 @@ Object.assign(app, {
     let h = this.getBrowsingHistory().filter(
       (x) => String(x.id) !== String(item.id),
     );
+    item.browsedAt = Date.now();
     h.unshift(item);
     this.setBrowsingHistory(h.slice(0, 100));
   },
@@ -1903,7 +1996,7 @@ Object.assign(app, {
       item.last_hybrid_season = hybridSeason;
     item.watchedAt = Date.now();
     h.unshift(item);
-    this.setHistory(h.slice(0, 100));
+    this.setHistory(h.slice(0, 750));
   },
   searchYearSortOrder: null,
   resetSearchYearSort: function () {
@@ -1968,6 +2061,139 @@ Object.assign(app, {
       seen.add(cKey);
       return true;
     });
+  },
+  _formatSmartCount: function (items) {
+    const arr = items || [];
+    if (arr.length === 0) return "";
+    let mCount = 0,
+      sCount = 0;
+    arr.forEach((it) => {
+      const t = this.getMediaType(it);
+      if (t === "movie") mCount++;
+      else sCount++;
+    });
+    const total = arr.length;
+    if (mCount > 0 && sCount === 0)
+      return total === 1 ? "1 Movie" : total + " Movies";
+    if (sCount > 0 && mCount === 0)
+      return total === 1 ? "1 Show" : total + " Shows";
+    return total === 1 ? "1 Title" : total + " Titles";
+  },
+  _setMyListSubCount: function (elId, items) {
+    const el = this.$g(elId);
+    if (!el) return;
+    const txt = this._formatSmartCount(items);
+    el.textContent = txt;
+    el.style.display = txt ? "block" : "none";
+  },
+  _listCountBadgeHtml: function (iconSvg, count) {
+    if (!count || count <= 0) return "";
+    return (
+      '<span class="content-rating-badge mylist-count-badge">' +
+      iconSvg +
+      "<span>" +
+      count +
+      "</span></span>"
+    );
+  },
+  listSortModes: null,
+  _getListSortKey: function () {
+    if (this.currentView === "markedaswatched") return "watched";
+    if (this.myListSub === "custom_detail" && this.activeCustomListId)
+      return "custom_" + this.activeCustomListId;
+    return "bookmark";
+  },
+  _getListSortMode: function (key = null) {
+    if (!this.listSortModes) {
+      const saved = this.$storeGet("sh_list_sort_modes", null);
+      this.listSortModes =
+        saved && typeof saved === "object" && !Array.isArray(saved)
+          ? saved
+          : {};
+    }
+    const k = key || this._getListSortKey();
+    const v = this.listSortModes[k];
+    return ["added_desc", "added_asc", "az", "za"].includes(v)
+      ? v
+      : "added_desc";
+  },
+  _applyListSort: function (items, key = null) {
+    const arr = (items || []).slice();
+    const mode = this._getListSortMode(key);
+    if (mode === "added_asc") return arr.reverse();
+    if (mode === "az" || mode === "za") {
+      return arr.sort((a, b) => {
+        const ta = String(a?.title || a?.name || "").toLowerCase();
+        const tb = String(b?.title || b?.name || "").toLowerCase();
+        return mode === "az" ? ta.localeCompare(tb) : tb.localeCompare(ta);
+      });
+    }
+    return arr;
+  },
+  _renderListSortBar: function (barId, show, key = null) {
+    const bar = this.$g(barId);
+    if (!bar) return;
+    if (!show) {
+      bar.style.display = "none";
+      return;
+    }
+    const mode = this._getListSortMode(key);
+    const isAlpha = mode === "az" || mode === "za";
+    const isDesc = mode === "added_desc";
+    const isAsc = mode === "added_asc";
+    const alphaLbl = mode === "za" ? "Z-A" : "A-Z";
+    const addedLbl = isAsc ? "Oldest Added" : "Recently Added";
+    const alphaCls = "year-sort-btn" + (isAlpha ? " has-active-sort" : "");
+    const addedCls =
+      "year-sort-btn" + (isDesc || isAsc ? " has-active-sort" : "");
+    const descCls = "year-sort-half year-sort-desc" + (isDesc ? " active" : "");
+    const ascCls = "year-sort-half year-sort-asc" + (isAsc ? " active" : "");
+    bar.innerHTML =
+      '<button type="button" class="' +
+      alphaCls +
+      '" onclick="app.setListSort(\'alpha\')"><span class="year-sort-label">' +
+      alphaLbl +
+      "</span></button>" +
+      '<button type="button" class="' +
+      addedCls +
+      '" onclick="app.setListSort(\'added\')"><span class="year-sort-label">' +
+      addedLbl +
+      '</span><span class="year-sort-arrows"><span class="' +
+      descCls +
+      '">' +
+      SORT_DESC_SVG(9, 9) +
+      '</span><span class="' +
+      ascCls +
+      '">' +
+      SORT_ASC_SVG(9, 9) +
+      "</span></span></button>";
+    bar.style.display = "flex";
+  },
+  setListSort: function (kind) {
+    const k = this._getListSortKey();
+    const cur = this._getListSortMode(k);
+    const next =
+      kind === "alpha"
+        ? cur === "az"
+          ? "za"
+          : "az"
+        : cur === "added_desc"
+          ? "added_asc"
+          : "added_desc";
+    this.listSortModes[k] = next;
+    this.$storeSet("sh_list_sort_modes", this.listSortModes);
+    if (this.currentView === "markedaswatched") {
+      this.loadMarkedAsWatch();
+    } else if (
+      this.currentView === "mylist" &&
+      (this.myListSub === "bookmark" || this.myListSub === "custom_detail")
+    ) {
+      this.openMyListSub(
+        this.myListSub,
+        this.activeCustomListId || null,
+        false,
+      );
+    }
   },
   openMyListSub: function (sub = "hub", listId = null, pushState = true) {
     this.activeCustomListId = listId;
@@ -2063,26 +2289,41 @@ Object.assign(app, {
       bookmarkIoEl.style.display = mode === "bookmark" ? "inline-flex" : "none";
     if (clearBtn) clearBtn.style.display = cfg.clear ? "inline-flex" : "none";
     if (mode === "bookmark") {
+      const sortedBm = this._applyListSort(bDetailSorted, "bookmark");
       this.renderGridList(
         "mylist-grid",
         "clear-mylist-btn",
-        bDetailSorted,
+        sortedBm,
         "Bookmark list is empty.",
+        "bookmark",
+      );
+      this._setMyListSubCount("mylist-count-subtitle", bDetailSorted);
+      this._renderListSortBar(
+        "mylist-sort-bar",
+        bDetailSorted.length > 0,
         "bookmark",
       );
     } else if (mode === "custom_hub") {
       this.toggleNewListInput(false);
       this.renderCustomListHub();
+      this._setMyListSubCount("mylist-count-subtitle", []);
+      this._renderListSortBar("mylist-sort-bar", false);
     } else if (mode === "custom_detail") {
+      const clKey = "custom_" + listId;
+      const sortedCl = this._applyListSort(listItems, clKey);
       this.renderGridList(
         "mylist-grid",
         "clear-mylist-btn",
-        listItems,
+        sortedCl,
         this.getCustomListEmptyHtml(listName),
         "custom_list:" + listId,
       );
+      this._setMyListSubCount("mylist-count-subtitle", listItems);
+      this._renderListSortBar("mylist-sort-bar", listItems.length > 0, clKey);
     } else {
       this.renderMyListHub();
+      this._setMyListSubCount("mylist-count-subtitle", []);
+      this._renderListSortBar("mylist-sort-bar", false);
     }
     this.syncHistoryUrl(
       { view: "mylist", sub: this.myListSub, listId: this.activeCustomListId },
@@ -2106,89 +2347,16 @@ Object.assign(app, {
     const list = (items || [])
       .filter((i) => i && (i.poster_path || i.backdrop_path))
       .slice(0, 6);
-    const len = list.length;
-    const cache = this._collageBannerCache || {};
-    const mkDots = (id) =>
-      '<div class="dots-loader" id="' +
-      id +
-      '" style="display:none;">' +
-      DOTS_HTML +
-      "</div>";
-    const peBox = (id, boxCls, closeFn, hdrCls, hdrHtml, midHtml, lpfx) =>
-      '<div id="' +
-      id +
-      '" class="custom-prompt-overlay" onclick="app.' +
-      closeFn +
-      '(event)"><div class="person-ep-box' +
-      boxCls +
-      '" onclick="event.stopPropagation()"><div class="pe-header' +
-      hdrCls +
-      '">' +
-      hdrHtml +
-      '<button type="button" class="sheet-close-btn pe-close-btn" onclick="app.' +
-      closeFn +
-      '()">&times;</button></div>' +
-      midHtml +
-      '<div class="pe-list-wrap"><div id="' +
-      lpfx +
-      '-loader" class="pe-loader-overlay" style="display:none;">' +
-      DOTS_HTML +
-      '</div><div id="' +
-      lpfx +
-      '-list" class="pe-ep-list"></div></div></div></div>';
     const h = [];
-    for (let idx = 0; idx < len; idx++) {
+    for (let idx = 0; idx < list.length; idx++) {
       const it = list[idx];
-      const mType =
-        it.media_type === "movie"
-          ? "movie"
-          : it.media_type === "tv"
-            ? "tv"
-            : it.title
-              ? "movie"
-              : "tv";
-      const cKey = mType + "_" + String(it.id);
-      const isSingle = len === 1 && idx === 0;
-      const bgUrl = isSingle
-        ? cache[cKey] ||
-          this.getImg(
-            it.backdrop_path || it.poster_path,
-            it.backdrop_path ? "backdrop" : "poster",
-          )
-        : this.getImg(it.poster_path || it.backdrop_path, "poster");
-      const attrs = isSingle
-        ? ' data-banner-id="' +
-          String(it.id) +
-          '" data-banner-type="' +
-          mType +
-          '"'
-        : "";
-      h.push(this._collageImgHtml(bgUrl, attrs));
+      h.push(
+        this._collageImgHtml(
+          this.getImg(it.poster_path || it.backdrop_path, "poster"),
+        ),
+      );
     }
     return h.join("");
-  },
-  crossfadeCollageSlot: function (el, url) {
-    if (!el || !el.isConnected || !url) return;
-    const oldImg = el.querySelector(".mylist-collage-img:not(.fade-out)");
-    if (oldImg && oldImg.getAttribute("src") === url) return;
-    const nextImg = document.createElement("img");
-    nextImg.className = "mylist-collage-img collage-img-top";
-    nextImg.alt = "";
-    nextImg.onload = () => {
-      if (!el.isConnected) return;
-      el.appendChild(nextImg);
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          nextImg.classList.add("loaded");
-          if (oldImg) oldImg.classList.add("fade-out");
-        });
-      });
-      setTimeout(() => {
-        if (oldImg && oldImg.parentNode === el) oldImg.remove();
-        nextImg.classList.remove("collage-img-top");
-      }, 380);
-    };
-    nextImg.src = url;
   },
   applyCollageLayoutClass: function (collageEl, count) {
     if (!collageEl) return;
@@ -2197,50 +2365,6 @@ Object.assign(app, {
       .forEach((c) => collageEl.classList.remove(c));
     const n = Math.min(6, count || 0);
     if (n > 0) collageEl.classList.add("collage-custom-" + n);
-  },
-  hydrateCollageBanners: function (rootEl) {
-    if (!rootEl) return;
-    if (!this._collageBannerCache) this._collageBannerCache = {};
-    const slots = rootEl.querySelectorAll(
-      ".mylist-collage-item[data-banner-id]",
-    );
-    slots.forEach((el) => {
-      const rawId = el.getAttribute("data-banner-id");
-      const mType = el.getAttribute("data-banner-type") || "movie";
-      if (!rawId) return;
-      const cKey = mType + "_" + rawId;
-      if (this._collageBannerCache[cKey]) {
-        this.crossfadeCollageSlot(el, this._collageBannerCache[cKey]);
-        return;
-      }
-      let tmdbId = rawId;
-      if (String(rawId).startsWith("ani_")) {
-        const rawAni = String(rawId).replace(/^ani_/, "");
-        const aniEntry =
-          (this.animeCache &&
-            (this.animeCache[rawId] || this.animeCache[rawAni])) ||
-          null;
-        tmdbId = aniEntry && aniEntry.tmdbId ? String(aniEntry.tmdbId) : "";
-      }
-      if (!tmdbId || !/^\d+$/.test(String(tmdbId))) return;
-      this.api("/" + mType + "/" + tmdbId + "/images", {
-        include_image_language: "en,null",
-      })
-        .then((res) => {
-          const list = res && Array.isArray(res.backdrops) ? res.backdrops : [];
-          if (list.length === 0) return;
-          const byScore = (a, b) =>
-            (b.vote_average || 0) - (a.vote_average || 0) ||
-            (b.vote_count || 0) - (a.vote_count || 0);
-          const sorted = list.filter((b) => b && b.file_path).sort(byScore);
-          const chosen = sorted.find((b) => b.iso_639_1 === "en") || sorted[0];
-          if (!chosen || !chosen.file_path) return;
-          const url = this.getImg(chosen.file_path, "backdrop");
-          this._collageBannerCache[cKey] = url;
-          this.crossfadeCollageSlot(el, url);
-        })
-        .catch(() => {});
-    });
   },
   advanceMyListCollageSets: function () {
     this.myListCollageIdx = ((this.myListCollageIdx || 0) + 1) % 6;
@@ -2308,7 +2432,6 @@ Object.assign(app, {
       if (items.length > 0) {
         this.applyCollageLayoutClass(col, items.length);
         col.innerHTML = this.renderCollageHtml(items);
-        this.hydrateCollageBanners(col);
         if (shape) this.applyCardPosterBg(shape, items[0].poster_path);
       } else {
         this.applyCollageLayoutClass(col, 0);
@@ -2356,6 +2479,34 @@ Object.assign(app, {
         if (cItems.length >= 6) break;
       }
     }
+    const bmAllDedup = this.dedupSavedItems(Object.values(this.myList || {}));
+    const bmCountEl = this.$g("hub-count-bookmark");
+    if (bmCountEl) {
+      if (bmAllDedup.length > 0) {
+        bmCountEl.innerHTML =
+          STAR_SVG(11, 11) + "<span>" + bmAllDedup.length + "</span>";
+        bmCountEl.style.display = "inline-flex";
+      } else {
+        bmCountEl.innerHTML = "";
+        bmCountEl.style.display = "none";
+      }
+    }
+    const watchedDedupCount = this.dedupSavedItems(
+      Object.values(this.watchedList || {}),
+    ).length;
+    const customHubCount =
+      (this.customLists || []).length + (watchedDedupCount > 0 ? 1 : 0);
+    const cuCountEl = this.$g("hub-count-custom");
+    if (cuCountEl) {
+      if (customHubCount > 0) {
+        cuCountEl.innerHTML =
+          svgStroke(EDIT_PATH, 11, 11) + "<span>" + customHubCount + "</span>";
+        cuCountEl.style.display = "inline-flex";
+      } else {
+        cuCountEl.innerHTML = "";
+        cuCountEl.style.display = "none";
+      }
+    }
     renderSlot(
       "hub-collage-custom",
       cItems,
@@ -2391,7 +2542,17 @@ Object.assign(app, {
     const grid = this.$g("mylist-custom-grid");
     if (!grid) return;
     const cardItems = [];
-    const makeCard = (rawList, title, clickAct, delBtn = "") => {
+    const makeCard = (
+      rawList,
+      title,
+      clickAct,
+      delBtn = "",
+      badgeIcon = "",
+    ) => {
+      const dedupCount = this.dedupSavedItems(rawList).length;
+      const badgeHtml = badgeIcon
+        ? this._listCountBadgeHtml(badgeIcon, dedupCount)
+        : "";
       const items = this.sortByAddedAt(rawList)
         .filter((i) => i && (i.poster_path || i.backdrop_path))
         .slice(0, 6);
@@ -2412,13 +2573,17 @@ Object.assign(app, {
         delBtn +
         '<div class="custom-list-card-title">' +
         title +
-        "</div></div>"
+        "</div>" +
+        badgeHtml +
+        "</div>"
       );
     };
     const watchedCard = makeCard(
       Object.values(this.watchedList || {}),
       "Watched",
       "app.navigate('markedaswatched')",
+      "",
+      EYE_SVG(11, 11, false),
     );
     const customCards = (this.customLists || [])
       .map((cl) =>
@@ -2429,11 +2594,11 @@ Object.assign(app, {
           '<button type="button" class="custom-list-del-btn" onclick="event.stopPropagation();app.showCustomPrompt(\'delete_custom_list\',\'' +
             cl.id +
             '\')" title="Delete List">&times;</button>',
+          PLAYLIST_SVG(11, 11, 1.8),
         ),
       )
       .join("");
     grid.innerHTML = watchedCard + customCards;
-    this.hydrateCollageBanners(grid);
     cardItems.forEach((items, idx) => {
       if (items.length > 0 && grid.children[idx])
         this.applyCardPosterBg(grid.children[idx], items[0].poster_path);
@@ -2689,7 +2854,7 @@ Object.assign(app, {
     const idStr = String(item.id);
     const eqIds = this.getEquivalentIds(idStr, item);
     const encodedItem = this.encodeItem(this.toCardSummary(item));
-    const checkSvg = POPOVER_CHECK_SVG;
+    const checkSvg = PLAYLIST_SVG(15, 15, 1.8);
     const starSvg =
       '<span style="color:#378EF0;display:inline-flex;">' +
       STAR_SVG(15, 15) +
@@ -2734,7 +2899,7 @@ Object.assign(app, {
       ? '<span style="color:#378EF0;display:inline-flex;">' +
         STAR_SVG(15, 15) +
         "</span>"
-      : POPOVER_CHECK_SVG;
+      : PLAYLIST_SVG(15, 15, 1.8);
     if (chkSpan) chkSpan.innerHTML = added ? iconSvg : "";
   },
   loadMarkedAsWatch: function () {
@@ -2746,10 +2911,12 @@ Object.assign(app, {
     this.renderGridList(
       "markedaswatched-grid",
       "clear-markedaswatched-btn",
-      dedup,
+      this._applyListSort(dedup, "watched"),
       emptyWatchedHtml,
       "watched",
     );
+    this._setMyListSubCount("markedaswatched-count-subtitle", dedup);
+    this._renderListSortBar("watched-sort-bar", dedup.length > 0, "watched");
   },
   getRecentSearches: function () {
     return this.$storeGet("sh_recent_searches", []);
@@ -3337,6 +3504,8 @@ Object.assign(app, {
     const srvPanel = this.$g("w-server-panel");
     if (epPanel) epPanel.classList.remove("active");
     if (srvPanel) srvPanel.classList.remove("active");
+    const gBtn = this.$g("w-gear-btn");
+    if (gBtn) gBtn.classList.remove("drawer-active");
     const cur = "collapsed-" + side;
     const wasCollapsed = bar.classList.contains(cur);
     bar.classList.remove(
@@ -3358,17 +3527,109 @@ Object.assign(app, {
       if (btn) btn.innerHTML = TRI_ARROW_SVG(sideCfg[side][1]);
     }
   },
+  syncWatchGearPlacement: function () {
+    const gBtn = this.$g("w-gear-btn");
+    const left = document.querySelector("#w-controls-bar .w-controls-left");
+    const right = document.querySelector("#w-controls-bar .w-controls-right");
+    if (!gBtn || !left || !right) return;
+    const isFs = Boolean(
+      document.fullscreenElement || document.webkitFullscreenElement,
+    );
+    const isMovie = this.watchState?.type === "movie";
+    if (isFs && isMovie) {
+      if (gBtn.parentElement !== right)
+        right.insertBefore(gBtn, right.firstChild);
+    } else {
+      if (gBtn.parentElement !== left) left.appendChild(gBtn);
+    }
+  },
+  syncWatchServerPanelHost: function () {
+    const srv = this.$g("w-server-panel");
+    const bar = this.$g("w-controls-bar");
+    const layout = this.$g("w-layout");
+    if (!srv || !bar || !layout) return;
+    const isFs = Boolean(
+      document.fullscreenElement || document.webkitFullscreenElement,
+    );
+    const isPort = Boolean(
+      window.matchMedia && window.matchMedia("(orientation: portrait)").matches,
+    );
+    if (isFs || !isPort) {
+      if (srv.parentElement !== bar) bar.appendChild(srv);
+    } else {
+      const drawer = this.$g("w-side-drawer");
+      if (srv.parentElement !== layout)
+        layout.insertBefore(srv, drawer || null);
+    }
+  },
+  _bindWatchOrientationListener: function () {
+    if (this._watchOrientBound) return;
+    this._watchOrientBound = true;
+    const closeAll = () => {
+      const srv = this.$g("w-server-panel");
+      if (srv) srv.classList.remove("active");
+      const gBtn = this.$g("w-gear-btn");
+      if (gBtn) gBtn.classList.remove("drawer-active");
+      const ep = this.$g("w-ep-panel");
+      if (ep) ep.classList.remove("active");
+      const c = this.$g("global-player-container");
+      if (c) c.classList.remove("ui-locked");
+      if (typeof this.closeWatchDrawer === "function") this.closeWatchDrawer();
+    };
+    if (window.matchMedia) {
+      const mq = window.matchMedia("(orientation: landscape)");
+      const onOrient = () => {
+        if (this.currentView !== "watch") return;
+        this.syncWatchServerPanelHost();
+        closeAll();
+      };
+      if (mq.addEventListener) mq.addEventListener("change", onOrient);
+      else if (mq.addListener) mq.addListener(onOrient);
+    }
+    const onFs = () => {
+      this.syncWatchGearPlacement();
+      this.syncWatchServerPanelHost();
+      closeAll();
+    };
+    document.addEventListener("fullscreenchange", onFs);
+    document.addEventListener("webkitfullscreenchange", onFs);
+  },
   toggleWatchMenu: function (target, e) {
     if (e && e.stopPropagation) e.stopPropagation();
     const epPanel = this.$g("w-ep-panel");
     const srvPanel = this.$g("w-server-panel");
     const container = this.$g("global-player-container");
+    const gBtn = this.$g("w-gear-btn");
+    const isFs = Boolean(
+      document.fullscreenElement || document.webkitFullscreenElement,
+    );
+    const isPort = Boolean(
+      window.matchMedia && window.matchMedia("(orientation: portrait)").matches,
+    );
     if (target === "ep") {
-      srvPanel.classList.remove("active");
+      if (isFs || isPort) {
+        if (srvPanel) srvPanel.classList.remove("active");
+        if (gBtn) gBtn.classList.remove("drawer-active");
+      }
+      if (!isFs && typeof this.toggleWatchDrawer === "function") {
+        container.classList.remove("ui-locked");
+        this.toggleWatchDrawer("ep");
+        return;
+      }
       epPanel.classList.toggle("active");
     } else {
-      epPanel.classList.remove("active");
-      srvPanel.classList.toggle("active");
+      if (epPanel) epPanel.classList.remove("active");
+      if (!isFs && isPort && typeof this.closeWatchDrawer === "function")
+        this.closeWatchDrawer();
+      const nextActive = srvPanel
+        ? !srvPanel.classList.contains("active")
+        : false;
+      if (srvPanel) srvPanel.classList.toggle("active", nextActive);
+      if (gBtn) gBtn.classList.toggle("drawer-active", !isFs && nextActive);
+      if (!isFs) {
+        container.classList.remove("ui-locked");
+        return;
+      }
     }
     if (
       epPanel.classList.contains("active") ||
@@ -3395,99 +3656,171 @@ Object.assign(app, {
   },
   async watchChangeSeason(val) {
     const sVal = String(val);
+    const reqId = (this._watchSeasonBrowseReqId =
+      (this._watchSeasonBrowseReqId || 0) + 1);
+    const showId = this.watchState?.id;
+    if (!showId) return;
+    const sSel = this.$g("w-season-sel");
+    const dSel = this.$g("w-drawer-season-sel");
+    if (sSel) sSel.value = sVal;
+    if (dSel) dSel.value = sVal;
     const isHyb = sVal.startsWith("hyb_"),
       isVirt = sVal.startsWith("virt_");
-    if (isHyb || isVirt) {
-      const tS = parseInt(sVal.slice(isHyb ? 4 : 5), 10) || 1;
-      const animeInfo = this.getShowAnimeInfo(
-        String(this.watchState?.id || ""),
-        1,
+    const _pSVal = parseInt(sVal, 10);
+    let tmdbSeason = isNaN(_pSVal) ? 1 : _pSVal;
+    let dispSeason = tmdbSeason;
+    let hybridSeason = null;
+    let isSpecial = tmdbSeason === 0;
+    let epsList = [];
+    const animeInfo =
+      isHyb || isVirt ? this.getShowAnimeInfo(String(showId), 1) : null;
+    if (isHyb) {
+      const tS = parseInt(sVal.slice(4), 10) || 1;
+      const validWatchSeasons = (this.currentShow?.seasons || []).filter((s) =>
+        this.isSeasonAired(s),
       );
-      if (isHyb) {
-        const validWatchSeasons = (this.currentShow?.seasons || []).filter(
-          (s) => this.isSeasonAired(s),
-        );
-        const hybridList =
-          animeInfo?.hybridSeasonList ||
-          (validWatchSeasons.length > 1 && animeInfo?.sequelChain
-            ? this.buildHybridSeasonList(
-                validWatchSeasons,
-                animeInfo.sequelChain,
-                this.currentShow,
-              )
-            : null);
-        const targetH = hybridList
-          ? hybridList.find((h) => h.season_number === tS)
-          : null;
-        if (targetH) {
-          this.showSeasons[this.watchState.id] = tS;
-          this.$storeSet("showSeasons", this.showSeasons);
-          const targetTmdbS =
-            targetH._tmdbSeason !== undefined ? targetH._tmdbSeason : 1;
-          let targetEp = targetH._epStart || 1;
-          if (targetH._isSpecialGroup) {
-            const s0Data = await this.fetchSeasonEpisodes(
-              this.watchState.id,
-              0,
-            );
-            const specEps = this.resolveSpecialGroupEps(
-              s0Data?.episodes || [],
-              targetH._specialEntries,
-              targetH.season_number,
-            );
-            if (specEps.length > 0) targetEp = specEps[0].episode_number;
-          }
-          this.openWatch(
-            this.watchState.id,
-            this.watchState.type,
-            targetTmdbS,
-            targetEp,
-            true,
-            false,
-            tS,
-          );
-          return;
-        }
-      } else {
-        let rawEp = 1;
-        if (animeInfo?.sequelChain) {
-          let off = 0;
-          for (const entry of animeInfo.sequelChain) {
-            if ((entry.season || 1) === tS) {
-              rawEp = off + 1;
-              break;
-            }
-            off += entry.episodes || 0;
-          }
-        }
-        this.showSeasons[this.watchState.id] = tS;
-        this.$storeSet("showSeasons", this.showSeasons);
-        this.openWatch(
-          this.watchState.id,
-          this.watchState.type,
-          this.watchState.season || 1,
-          rawEp,
-        );
+      const hybridList =
+        animeInfo?.hybridSeasonList ||
+        (validWatchSeasons.length > 1 && animeInfo?.sequelChain
+          ? this.buildHybridSeasonList(
+              validWatchSeasons,
+              animeInfo.sequelChain,
+              this.currentShow,
+            )
+          : null);
+      const targetH = hybridList
+        ? hybridList.find((h) => h.season_number === tS)
+        : null;
+      if (!targetH) return;
+      tmdbSeason = targetH._tmdbSeason !== undefined ? targetH._tmdbSeason : 1;
+      dispSeason = tmdbSeason;
+      hybridSeason = tS;
+      isSpecial = Boolean(targetH._isSpecialGroup || tmdbSeason === 0);
+      const sData = await this.fetchSeasonEpisodes(
+        showId,
+        targetH._isSpecialGroup ? 0 : tmdbSeason,
+      );
+      if (
+        reqId !== this._watchSeasonBrowseReqId ||
+        String(this.watchState?.id) !== String(showId)
+      )
         return;
-      }
+      const rawEps =
+        sData && Array.isArray(sData.episodes) ? sData.episodes : [];
+      epsList = targetH._isSpecialGroup
+        ? this.resolveSpecialGroupEps(
+            rawEps,
+            targetH._specialEntries,
+            targetH.season_number,
+          )
+        : rawEps.filter(
+            (e) =>
+              e.episode_number >= (targetH._epStart || 1) &&
+              e.episode_number <= (targetH._epEnd || 99999),
+          );
+    } else if (isVirt) {
+      const tS = parseInt(sVal.slice(5), 10) || 1;
+      tmdbSeason = this.watchState.season || 1;
+      dispSeason = tS;
+      hybridSeason = tS;
+      const sData = await this.fetchSeasonEpisodes(showId, tmdbSeason);
+      if (
+        reqId !== this._watchSeasonBrowseReqId ||
+        String(this.watchState?.id) !== String(showId)
+      )
+        return;
+      const rawEps =
+        sData && Array.isArray(sData.episodes) ? sData.episodes : [];
+      epsList = animeInfo?.sequelChain
+        ? rawEps.filter(
+            (e) =>
+              this.resolveAnimeSequelEp(e.episode_number, animeInfo.sequelChain)
+                .season === tS,
+          )
+        : rawEps;
+    } else {
+      const sData = await this.fetchSeasonEpisodes(showId, tmdbSeason);
+      if (
+        reqId !== this._watchSeasonBrowseReqId ||
+        String(this.watchState?.id) !== String(showId)
+      )
+        return;
+      epsList = sData && Array.isArray(sData.episodes) ? sData.episodes : [];
     }
-    const sNum = parseInt(val, 10) || 1;
-    const sData = await this.fetchSeasonEpisodes(this.watchState.id, sNum);
-    const firstEp =
-      sData && sData.episodes && sData.episodes.length > 0
-        ? sData.episodes[0].episode_number
-        : 1;
-    this.openWatch(this.watchState.id, this.watchState.type, sNum, firstEp);
+    const isSameSeason =
+      Number(tmdbSeason) === Number(this.watchState?.season) &&
+      (!hybridSeason ||
+        Number(hybridSeason) ===
+          Number(this.showSeasons?.[showId] || this.watchState?.season));
+    this._watchBrowseSeason = isSameSeason
+      ? null
+      : {
+          selVal: sVal,
+          tmdbSeason: tmdbSeason,
+          dispSeason: dispSeason,
+          hybridSeason: hybridSeason,
+          isSpecial: isSpecial,
+          eps: epsList,
+        };
+    const epSel = this.$g("w-ep-sel");
+    if (epSel) {
+      const opts = [];
+      if (!isSameSeason)
+        opts.push('<option value="" selected disabled>Select Episode</option>');
+      for (let i = 0; i < epsList.length; i++) {
+        const e = epsList[i];
+        const epN =
+          isSpecial && e._relEp
+            ? e._relEp
+            : isVirt && animeInfo?.sequelChain
+              ? this.resolveAnimeSequelEp(
+                  e.episode_number,
+                  animeInfo.sequelChain,
+                ).ep
+              : e.episode_number;
+        const cleanE = this._cleanEpName(e.name);
+        const optLabel =
+          isSpecial && cleanE
+            ? cleanE
+            : "Episode " + epN + (cleanE ? " - " + cleanE : "");
+        const sel =
+          isSameSeason && e.episode_number === this.watchState.episode
+            ? " selected"
+            : "";
+        opts.push(
+          '<option value="' +
+            e.episode_number +
+            '"' +
+            sel +
+            ">" +
+            optLabel +
+            "</option>",
+        );
+      }
+      epSel.innerHTML = opts.join("");
+    }
+    if (
+      this._watchDrawerMode === "ep" &&
+      typeof this.renderWatchEpDrawer === "function"
+    ) {
+      this.renderWatchEpDrawer();
+    }
   },
   watchChangeEpisode: function (val) {
+    if (!val) return;
+    const browse = this._watchBrowseSeason;
+    const targetS = browse ? browse.tmdbSeason : this.watchState.season;
+    const targetHyb = browse
+      ? browse.hybridSeason
+      : this.showSeasons[this.watchState.id];
     this.openWatch(
       this.watchState.id,
       this.watchState.type,
-      this.watchState.season,
+      targetS,
       val,
       true,
       false,
-      this.showSeasons[this.watchState.id],
+      targetHyb,
     );
   },
   watchChangeServer: function (val) {
@@ -3513,95 +3846,6 @@ Object.assign(app, {
   },
   lastPort: null,
   minNavIdleTimer: null,
-  watchNavIdleTimer: null,
-  watchNavCollapseTimer: null,
-  isWatchNavTopBottom: function (nav = null) {
-    const el = nav || document.querySelector(".glass-nav");
-    if (!el) return false;
-    if (
-      el.classList.contains("pos-mid-left") ||
-      el.classList.contains("pos-mid-right")
-    )
-      return false;
-    return Array.from(el.classList).some(
-      (c) => c.startsWith("pos-top-") || c.startsWith("pos-bottom-"),
-    );
-  },
-  clearWatchNavTimers: function () {
-    if (this.watchNavIdleTimer) {
-      clearTimeout(this.watchNavIdleTimer);
-      this.watchNavIdleTimer = null;
-    }
-    if (this.watchNavCollapseTimer) {
-      clearTimeout(this.watchNavCollapseTimer);
-      this.watchNavCollapseTimer = null;
-    }
-  },
-  resetWatchNavTimer: function () {
-    const nav = document.querySelector(".glass-nav");
-    if (!nav) return;
-    this.clearWatchNavTimers();
-    const inWatch = () =>
-      this.currentView === "watch" ||
-      Boolean(this.$g("view-watch")?.classList.contains("active"));
-    if (!inWatch() || !this.isWatchNavTopBottom(nav)) {
-      nav.classList.remove("watch-nav-idle");
-      return;
-    }
-    nav.classList.remove("watch-nav-idle");
-    this.watchNavIdleTimer = setTimeout(() => {
-      if (
-        !inWatch() ||
-        !this.isWatchNavTopBottom(nav) ||
-        nav.classList.contains("is-dragging")
-      )
-        return;
-      nav.classList.add("watch-nav-idle");
-      if (!nav.classList.contains("watch-nav-min")) {
-        this.watchNavCollapseTimer = setTimeout(() => {
-          if (
-            nav.classList.contains("watch-nav-idle") &&
-            inWatch() &&
-            this.isWatchNavTopBottom(nav)
-          ) {
-            nav.classList.add("watch-nav-min");
-          }
-        }, 320);
-      }
-    }, 1800);
-  },
-  syncWatchNavMode: function (isWatch = null) {
-    const nav = document.querySelector(".glass-nav");
-    if (!nav) return;
-    const inWatch =
-      isWatch !== null ? Boolean(isWatch) : this.currentView === "watch";
-    this.clearWatchNavTimers();
-    if (!inWatch || !this.isWatchNavTopBottom(nav)) {
-      nav.classList.remove("watch-nav-min", "watch-nav-idle");
-      return;
-    }
-    nav.classList.add("watch-nav-min");
-    this.resetWatchNavTimer();
-  },
-  toggleWatchNavExpand: function () {
-    const nav = document.querySelector(".glass-nav");
-    if (!nav || this.currentView !== "watch" || !this.isWatchNavTopBottom(nav))
-      return;
-    nav.classList.toggle("watch-nav-min");
-    this.resetWatchNavTimer();
-  },
-  setupWatchNavIdle: function () {
-    if (this._watchNavIdleBound) return;
-    this._watchNavIdleBound = true;
-    const wake = () => {
-      if (this.currentView !== "watch") return;
-      if (!this.isWatchNavTopBottom()) return;
-      this.resetWatchNavTimer();
-    };
-    ["mousemove", "touchstart", "pointerdown", "keydown"].forEach((ev) => {
-      document.addEventListener(ev, wake, { passive: true });
-    });
-  },
   resetMinNavTimer: function () {
     const nav = document.querySelector(".glass-nav");
     if (!nav) return;
@@ -4111,7 +4355,7 @@ Object.assign(app, {
       sh_custom_lists: Array.isArray(d.sh_custom_lists)
         ? d.sh_custom_lists
         : [],
-      sh_history: Array.isArray(d.sh_history) ? d.sh_history.slice(0, 100) : [],
+      sh_history: Array.isArray(d.sh_history) ? d.sh_history.slice(0, 750) : [],
       sh_blocklist: Array.isArray(d.sh_blocklist) ? d.sh_blocklist : [],
       sh_cat_blocklist: Array.isArray(d.sh_cat_blocklist)
         ? d.sh_cat_blocklist
@@ -4131,7 +4375,7 @@ Object.assign(app, {
   },
   _buildSyncPayload: function () {
     const hist = Array.isArray(this.getHistory())
-      ? this.getHistory().slice(0, 100)
+      ? this.getHistory().slice(0, 750)
       : [];
     return {
       mySavedList: this.myList || {},
@@ -4202,7 +4446,7 @@ Object.assign(app, {
         return (hOrder.get(a[0]) || 0) - (hOrder.get(b[0]) || 0);
       })
       .map((e) => e[1])
-      .slice(0, 100);
+      .slice(0, 750);
     const cBlk = Array.isArray(c.sh_blocklist) ? c.sh_blocklist : [];
     const lBlk = Array.isArray(l.sh_blocklist) ? l.sh_blocklist : [];
     const bKeys = new Set(
@@ -4374,6 +4618,13 @@ Object.assign(app, {
         this.$storeSet("sh_account_session", this.accountSession);
       }
       if (
+        typeof res.avatar === "string" &&
+        res.avatar !== (this.accountSession.avatar || "")
+      ) {
+        this.accountSession.avatar = res.avatar;
+        this.$storeSet("sh_account_session", this.accountSession);
+      }
+      if (
         !mergeLocal &&
         ((this._syncRev || 0) !== startRev ||
           this._syncDirty ||
@@ -4407,6 +4658,43 @@ Object.assign(app, {
   },
   _validAcctUsername: function (u) {
     return /^[A-Za-z0-9_.-]{3,24}$/.test(String(u || ""));
+  },
+  _acctAvatarUrl: function (code) {
+    const c = String(code || "").trim();
+    return /^PP(?:0[1-9]|[1-3]\d|4[0-3])$/.test(c)
+      ? "YOUR_AVATAR_BASE_URL/" + c + ".webp"
+      : "";
+  },
+  _acctAvatarIconHtml: function () {
+    const url = this._acctAvatarUrl(this.accountSession?.avatar);
+    return url
+      ? '<img src="' + url + '" class="acct-avatar-img" alt="">'
+      : PICTURE_SVG;
+  },
+  selectAccountAvatar: async function (code) {
+    if (!this.accountSession?.token) return;
+    const nextCode = this._acctAvatarUrl(code) ? String(code) : "";
+    const prevCode = this.accountSession.avatar || "";
+    this.accountSession.avatar = nextCode;
+    this.$storeSet("sh_account_session", this.accountSession);
+    this.renderOptionsSheet("account");
+    const res = await this._acctRpc("strim_update_account", {
+      p_token: this.accountSession.token,
+      p_avatar: nextCode,
+    });
+    if (res && res.error) {
+      if (/session expired/i.test(res.error)) {
+        this._handleExpiredSession();
+        this.renderOptionsSheet("login");
+        return;
+      }
+      this.accountSession.avatar = prevCode;
+      this.$storeSet("sh_account_session", this.accountSession);
+      this.renderOptionsSheet("account");
+      this.showToast(res.error || "Failed to update avatar.", true);
+      return;
+    }
+    this.showToast(nextCode ? "Avatar updated." : "Avatar reset.", true);
   },
   _acctSecQuestionsHtml: function (id, selected = "") {
     const qs = [
@@ -4794,7 +5082,7 @@ Object.assign(app, {
         ? ""
         : '<button type="button" class="acct-btn acct-btn-alt" onclick="app.renderOptionsSheet(\'forgot_password\')">Forgot password</button>';
       const tipHtml = isSignUp
-        ? '<div class="acct-tip">Username is case-sensitive.</div>'
+        ? '<div class="acct-tip"><b>Username is case-sensitive.</b><div style="margin-top:6px;font-style:italic;">By creating an account, you agree to the Disclaimer &amp; Data Sync notice.</div></div>'
         : "";
       sl.innerHTML =
         '<div class="acct-form">' +
@@ -4862,12 +5150,41 @@ Object.assign(app, {
         "</div>";
       return;
     }
+    if (mode === "avatar_picker") {
+      this._setSheetTitle("Change Avatar", "account");
+      const cur = this.accountSession?.avatar || "";
+      const cells = [
+        '<button type="button" class="acct-avatar-item' +
+          (!cur ? " is-selected" : "") +
+          '" title="Default" onclick="app.selectAccountAvatar(\'\')">' +
+          PICTURE_SVG +
+          "</button>",
+      ];
+      for (let i = 1; i <= 43; i++) {
+        const code = "PP" + String(i).padStart(2, "0");
+        const cls = "acct-avatar-item" + (cur === code ? " is-selected" : "");
+        cells.push(
+          '<button type="button" class="' +
+            cls +
+            '" onclick="app.selectAccountAvatar(\'' +
+            code +
+            '\')"><img src="YOUR_AVATAR_BASE_URL/' +
+            code +
+            '.webp" loading="lazy" draggable="false" alt=""></button>',
+        );
+      }
+      sl.innerHTML =
+        '<div class="acct-avatar-grid" oncontextmenu="return false">' +
+        cells.join("") +
+        "</div>";
+      return;
+    }
     if (mode === "account") {
       this._setSheetTitle("Account", "options");
       const uName = this.escListHtml(this.accountSession?.username || "");
       sl.innerHTML =
-        '<div class="sheet-item is-static"><div class="sheet-item-icon">' +
-        PICTURE_SVG +
+        '<div class="sheet-item" onclick="app.renderOptionsSheet(\'avatar_picker\')"><div class="sheet-item-icon">' +
+        this._acctAvatarIconHtml() +
         '</div><div class="sheet-item-label">' +
         uName +
         "</div></div>" +
@@ -4898,7 +5215,7 @@ Object.assign(app, {
         '<div class="acct-divider"></div>' +
         '<button type="button" class="acct-btn acct-btn-danger" onclick="app.showCustomPrompt(\'delete_account_data\')">Delete Data</button>' +
         '<button type="button" class="acct-btn acct-btn-danger" onclick="app.showCustomPrompt(\'delete_account\')">Delete Account</button>' +
-        '<div class="acct-tip">Inactive accounts are automatically deleted. Back up your data regularly.</div>' +
+        '<div class="acct-tip">Inactive accounts are automatically deleted.</div>' +
         "</div>";
       return;
     }
@@ -4912,7 +5229,7 @@ Object.assign(app, {
           : "app.openOption('" + opt + "')";
       const iconHtml =
         opt === "account"
-          ? PICTURE_SVG
+          ? this._acctAvatarIconHtml()
           : "<svg " +
             (isFill
               ? 'width="18" height="18" viewBox="' +
@@ -4922,13 +5239,15 @@ Object.assign(app, {
             ">" +
             svgPaths +
             "</svg>";
+      const rowLabel =
+        opt === "account" && this.accountSession?.token ? "You" : label;
       return (
         '<div class="sheet-item" onclick="' +
         clickAct +
         '"><div class="sheet-item-icon">' +
         iconHtml +
         '</div><div class="sheet-item-label">' +
-        label +
+        rowLabel +
         "</div></div>"
       );
     }).join("");
@@ -5139,14 +5458,17 @@ Object.assign(app, {
       '<div class="w-controls-left">' +
       wBtn("w-back-btn", "playerGoBack()", W_BACK_SVG(24, 24)) +
       wBtn("w-refresh-btn", "refreshPlayer()", W_REFRESH_SVG(21, 21)) +
-      wBtn("w-menu-btn", "toggleWatchMenu('ep', event)", W_MENU_SVG(21, 21)) +
-      "</div>" +
-      '<div class="w-controls-right">' +
       wBtn(
         "w-gear-btn",
         "toggleWatchMenu('server', event)",
         W_GEAR_SVG(17, 17),
       ) +
+      "</div>" +
+      '<div class="w-controls-right">' +
+      wBtn("w-menu-btn", "toggleWatchMenu('ep', event)", W_MENU_SVG(21, 21)) +
+      '<button class="w-btn w-btn-icon" id="w-cast-btn" style="display:none;" onclick="app.toggleWatchDrawer(\'cast\')" title="Cast">' +
+      PICTURE_SVG +
+      "</button>" +
       wBtn("w-prev-btn", "watchNextPrev(-1)", W_PREV_SVG(21, 21)) +
       wBtn("w-next-btn", "watchNextPrev(1)", W_NEXT_SVG(21, 21)) +
       wBtn("w-fs-btn", "toggleFullscreen()", W_FS_SVG(21, 21)) +
@@ -5164,10 +5486,13 @@ Object.assign(app, {
         " w-collapse-btn",
       ) +
       '<div class="w-menu-panel" id="w-ep-panel" onclick="event.stopPropagation()"><select class="w-select" id="w-season-sel" onchange="app.watchChangeSeason(this.value)"></select><select class="w-select" id="w-ep-sel" onchange="app.watchChangeEpisode(this.value)"></select></div>' +
-      '<div class="w-menu-panel" id="w-server-panel" onclick="event.stopPropagation()"><select class="w-select" id="w-player-type-sel" onchange="app.watchChangeType(this.value)" style="display:none;"></select><select class="w-select" id="w-server-num-sel" onchange="app.watchChangeServer(this.value)"></select><div class="w-auto-next-row" id="w-auto-next-row"><span class="w-auto-next-label">Auto Next</span><label class="pref-switch"><input type="checkbox" id="w-auto-next-toggle" onchange="app.toggleAutoNext(this.checked)"><span class="pref-slider"></span></label></div></div>';
+      '<div class="w-menu-panel" id="w-server-panel" onclick="event.stopPropagation()"><div class="w-server-mini-header">Server</div><select class="w-select" id="w-server-num-sel" onchange="app.watchChangeServer(this.value)"></select><select class="w-select" id="w-player-type-sel" onchange="app.watchChangeType(this.value)" style="display:none;"></select><div class="w-auto-next-row" id="w-auto-next-row"><span class="w-auto-next-label">Auto Next</span><label class="pref-switch"><input type="checkbox" id="w-auto-next-toggle" onchange="app.toggleAutoNext(this.checked)"><span class="pref-slider"></span></label></div></div>';
     const autoNextChk = this.$g("w-auto-next-toggle");
     if (autoNextChk)
       autoNextChk.checked = this.$storeGet("sh_auto_next", true) !== false;
+    this._bindWatchOrientationListener();
+    this.syncWatchGearPlacement();
+    this.syncWatchServerPanelHost();
   },
   renderModals: function () {
     const mc = this.$g("dynamic-modals-container");
@@ -5189,7 +5514,7 @@ Object.assign(app, {
         "about",
         "Disclaimer",
         "about-box",
-        '<div class="about-body"><div class="about-card"><p>This site is an open-source media indexer and catalog designed to provide a personalized, customizable browsing experience. All title details, metadata, and artwork are aggregated automatically via third-party services and public APIs. This site does not use cookies. All watchlists, preferences, history, and API caches are saved locally using browser localStorage.</p></div><div class="about-card"><p>This project uses the TMDB API but is not endorsed or certified by TMDB. Additional metadata and artwork are sourced from AniList, MAL, OMDb, TVmaze, Fanart.tv, and Wikipedia.</p></div><div class="about-card"><p>This site is a client-side web application that does not host, store, upload, restream, or re-broadcast any video files or media content. All playback is provided entirely by independent, unaffiliated third-party services via external iframe embeds. This site acts solely as a user interface and has no control over, ownership of, or affiliation with the content, cookies, or advertisements operated by external servers.</p></div><div class="about-card"><p>This site is provided "as is" without warranties of any kind, either express or implied. No guarantees are made regarding the availability, accuracy, safety, or legality of third-party APIs or external embedded content. Use is entirely at your own risk, and users are solely responsible for their interactions with any third-party services accessed through this site.</p></div></div>',
+        '<div class="about-body"><div class="about-card"><p>This site is an open-source media indexer and catalog designed to provide a personalized, customizable browsing experience. All title details, metadata, and artwork are aggregated automatically via third-party services and public APIs. This site does not use cookies. All watchlists, preferences, history, and API caches are saved locally using browser localStorage.</p></div><div class="about-card"><p>Optional Cloud Sync : Creating an account is optional and does not require an email address, just a username and password. If you create an account, your watch history, bookmarks, custom lists, blocklist, and selected profile icon are saved and synced using a Supabase (PostgreSQL) database. You can export an offline backup, clear your data, or permanently delete your account at any time in Account Settings. Inactive accounts are automatically deleted.</p></div><div class="about-card"><p>This project uses the TMDB API but is not endorsed or certified by TMDB. Additional metadata and artwork are sourced from AniList, MAL, OMDb, TVmaze, Fanart.tv, Wikipedia, and Datamuse.</p></div><div class="about-card"><p>This site is a client-side web application that does not host, store, upload, restream, or re-broadcast any video files or media content. All playback is provided entirely by independent, unaffiliated third-party services via external iframe embeds. This site acts solely as a user interface and has no control over, ownership of, or affiliation with the content, cookies, or advertisements operated by external servers.</p></div><div class="about-card"><p>This site is provided "as is" without warranties of any kind, either express or implied. No guarantees are made regarding the availability, accuracy, safety, or legality of third-party APIs or external embedded content. Use is entirely at your own risk, and users are solely responsible for their interactions with any third-party services accessed through this site.</p></div></div>',
       ],
     ];
     const mkDots = (id) =>

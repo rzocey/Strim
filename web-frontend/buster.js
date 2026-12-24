@@ -567,6 +567,12 @@ Object.assign(app, {
     return this.getSeasonNameByMonth(mo).toUpperCase() || null;
   },
   _toAniChainNode(n, season, extra = {}) {
+    const nSt = (n?.studios?.nodes || [])
+      .filter((s) => s?.name && s.isAnimationStudio)
+      .map((s) => s.name);
+    const stList = nSt.length
+      ? nSt
+      : (n?.studios?.nodes || []).filter((s) => s?.name).map((s) => s.name);
     return {
       id: n.id,
       idMal: n.idMal || n.id,
@@ -576,6 +582,7 @@ Object.assign(app, {
       broadcastSeason: n.season || this.resolveAnimeSeason(n) || null,
       startDate: n.startDate || null,
       title: n.title || null,
+      studios: stList,
       poster_path:
         this.getAniCover(n.coverImage) ||
         this.animeCache?.[`ani_${n.id}`]?.poster_path ||
@@ -1344,6 +1351,11 @@ Object.assign(app, {
         if (fn.startDate) entry.startDate = fn.startDate;
         if (!entry.poster_path && fn.coverImage)
           entry.poster_path = this.getAniCover(fn.coverImage) || "";
+        const fnSt = (fn?.studios?.nodes || [])
+          .filter((s) => s?.name && s.isAnimationStudio)
+          .map((s) => s.name);
+        if (fnSt.length > 0 && (!entry.studios || entry.studios.length === 0))
+          entry.studios = fnSt;
         addStudios(fn);
       };
       if (media) {
@@ -2091,6 +2103,62 @@ Object.assign(app, {
     });
     return matched;
   },
+  _getCurrentAniSeason: function () {
+    const d = new Date();
+    const m = d.getMonth() + 1;
+    const season =
+      m <= 3 ? "WINTER" : m <= 6 ? "SPRING" : m <= 9 ? "SUMMER" : "FALL";
+    return { season, seasonYear: d.getFullYear() };
+  },
+  isAniKidsShort(m) {
+    if (!m || !Array.isArray(m.tags)) return false;
+    let hasKids = false;
+    for (let i = 0; i < m.tags.length; i++) {
+      const n = String(m.tags[i]?.name || "").toLowerCase();
+      if (n === "stop motion") return true;
+      if (n === "kids") hasKids = true;
+    }
+    if (!hasKids) return false;
+    return m.format === "TV_SHORT" || !m.duration || m.duration <= 12;
+  },
+  _extractAniAiringList: function (schedList, filters = {}) {
+    const out = [];
+    const seen = new Set();
+    const fmts = filters.formatIn || ["TV", "TV_SHORT", "ONA"];
+    const reqSeason = filters.season || null;
+    const reqYear = filters.seasonYear || null;
+    const reqCtry = filters.countryOfOrigin || null;
+    const reqGenres = Array.isArray(filters.genreIn) ? filters.genreIn : [];
+    const allowedSet = Array.isArray(filters.idIn)
+      ? new Set(filters.idIn)
+      : null;
+    const exclTags = Array.isArray(filters.tagNotIn) ? filters.tagNotIn : [];
+    (schedList || []).forEach((s) => {
+      const m = s && s.media;
+      if (!m || !m.id || seen.has(m.id) || m.isAdult) return;
+      if (m.status !== "RELEASING") return;
+      if (fmts.length > 0 && !fmts.includes(m.format)) return;
+      if (allowedSet && !allowedSet.has(m.id)) return;
+      if (reqSeason && m.season !== reqSeason) return;
+      if (reqYear && m.seasonYear !== reqYear) return;
+      if (reqCtry && m.countryOfOrigin !== reqCtry) return;
+      if (
+        reqGenres.length > 0 &&
+        !reqGenres.every((g) => (m.genres || []).includes(g))
+      )
+        return;
+      if (
+        exclTags.length > 0 &&
+        Array.isArray(m.tags) &&
+        m.tags.some((t) => t && exclTags.includes(t.name))
+      )
+        return;
+      if (this.isAniKidsShort(m)) return;
+      seen.add(m.id);
+      out.push(m);
+    });
+    return out;
+  },
   buildAniExploreVars: function (
     f,
     type,
@@ -2102,17 +2170,18 @@ Object.assign(app, {
     const isCgi3d = Boolean(f && f.isCgi3d);
     const singleCtry = f.countries.length === 1 ? f.countries[0] : "";
     const isKrOnly = singleCtry === "KR";
+    const isMovie = (f.t || this.exploreType) === "movie";
     let aniSort = ["TRENDING_DESC", "POPULARITY_DESC"];
     if (isYearSortActive)
       aniSort = sortOrder === "asc" ? ["START_DATE"] : ["START_DATE_DESC"];
     else if (type === "top_rated") aniSort = ["SCORE_DESC"];
     else if (
       ["popular", "airing", "specials", "revenue"].includes(type) ||
+      (!isMovie && type === "newest") ||
       ((isCgi3d || isKrOnly) && type === "all")
     )
       aniSort = ["POPULARITY_DESC"];
     else if (type === "newest") aniSort = ["START_DATE_DESC"];
-    const isMovie = (f.t || this.exploreType) === "movie";
     const formatIn = isMovie
       ? ["MOVIE"]
       : isCgi3d
@@ -2139,7 +2208,19 @@ Object.assign(app, {
     }
     if (["JP", "CN", "KR"].includes(singleCtry))
       gqlVars.countryOfOrigin = singleCtry;
-    if (f.years.length === 1) {
+    else if (!isCgi3d && f.countries.length === 0)
+      gqlVars.countryOfOrigin = "JP";
+    const useStrictSeasonalNewest =
+      !isMovie &&
+      type === "newest" &&
+      f.seasonIds.length === 0 &&
+      f.years.length === 0 &&
+      !isYearSortActive;
+    if (useStrictSeasonalNewest) {
+      const cur = this._getCurrentAniSeason();
+      gqlVars.season = cur.season;
+      gqlVars.seasonYear = cur.seasonYear;
+    } else if (f.years.length === 1) {
       gqlVars.seasonYear = parseInt(f.years[0], 10);
     } else if (f.years.length > 1) {
       const numYears = f.years.map(Number).filter((n) => !isNaN(n));
@@ -2245,7 +2326,12 @@ Object.assign(app, {
     "$page: Int, $perPage: Int, $id_in: [Int], $format_in: [MediaFormat], $genre_in: [String], $tag_in: [String], $tag_not_in: [String], $season: MediaSeason, $seasonYear: Int, $countryOfOrigin: CountryCode, $startDate_greater: FuzzyDateInt, $startDate_lesser: FuzzyDateInt",
   ANI_GQL_COMMON_ARGS:
     "type: ANIME, isAdult: false, id_in: $id_in, format_in: $format_in, genre_in: $genre_in, tag_in: $tag_in, tag_not_in: $tag_not_in, season: $season, seasonYear: $seasonYear, countryOfOrigin: $countryOfOrigin, startDate_greater: $startDate_greater",
-  buildAniExploreAllGql: function (fields, isMovie, includeAiring = true) {
+  buildAniExploreAllGql: function (
+    fields,
+    isMovie,
+    includeAiring = true,
+    useCurSeason = false,
+  ) {
     const pg = (k, ex, endVar = "$startDate_lesser") =>
       k +
       ": Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(" +
@@ -2266,20 +2352,50 @@ Object.assign(app, {
         "trend",
         "sort: [TRENDING_DESC, POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]",
       ),
-      pg(
-        "newest",
-        "sort: [START_DATE_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]",
-        "$newest_lesser",
-      ),
     ];
-    if (!isMovie && includeAiring)
-      blocks.push(pg("airing", "sort: [POPULARITY_DESC], status: RELEASING"));
+    if (!isMovie && useCurSeason) {
+      blocks.push(
+        "newest: Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(type: ANIME, isAdult: false, id_in: $id_in, format_in: $format_in, genre_in: $genre_in, tag_in: $tag_in, tag_not_in: $tag_not_in, season: $curSeason, seasonYear: $curSeasonYear, countryOfOrigin: $countryOfOrigin, sort: [POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]) { " +
+          fields +
+          " } }",
+      );
+    } else {
+      blocks.push(
+        pg(
+          "newest",
+          isMovie
+            ? "sort: [START_DATE_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]"
+            : "sort: [POPULARITY_DESC], status_not_in: [CANCELLED, NOT_YET_RELEASED]",
+          "$newest_lesser",
+        ),
+      );
+    }
+    if (!isMovie && includeAiring) {
+      blocks.push(
+        "airing: Page(page: $page, perPage: 30) { pageInfo { hasNextPage } airingSchedules(airingAt_greater: $airingMin, airingAt_lesser: $airingMax, sort: [TIME_DESC]) { airingAt media { isAdult " +
+          fields +
+          " } } }",
+      );
+    }
+    const extraVars =
+      (!isMovie && includeAiring ? ", $airingMin: Int, $airingMax: Int" : "") +
+      (!isMovie && useCurSeason
+        ? ", $curSeason: MediaSeason, $curSeasonYear: Int"
+        : ", $newest_lesser: FuzzyDateInt");
     return (
       "query (" +
       this.ANI_GQL_COMMON_VARS +
-      ", $newest_lesser: FuzzyDateInt) {\n" +
+      extraVars +
+      ") {\n" +
       blocks.join("\n") +
       "\n}"
+    );
+  },
+  buildAniAiringScheduleGql: function (fields) {
+    return (
+      "query ($page: Int, $perPage: Int, $airingMin: Int, $airingMax: Int, $schedSort: [AiringSort]) {\nPage(page: $page, perPage: $perPage) { pageInfo { hasNextPage } airingSchedules(airingAt_greater: $airingMin, airingAt_lesser: $airingMax, sort: $schedSort) { airingAt media { isAdult " +
+      fields +
+      " } } }\n}"
     );
   },
   buildAniCatalogGql: function (fields, hasPageInfo = false) {
@@ -3082,10 +3198,8 @@ Object.assign(app, {
     if (goBtn) goBtn.style.display = "none";
     this.toggleClearBtn("search-input", "main-clear-btn");
     this.updateSearchFilterBar();
-    ["search-recents", "search-suggestion"].forEach((gid) => {
-      this.$clear(gid);
-      this.$display(gid, "none");
-    });
+    this.$clear(["search-recents", "search-suggestion"]);
+    this.$display(["search-recents", "search-suggestion"], "none");
     const grid = this.$g("search-grid");
     if (grid) grid.innerHTML = DOTS_HTML;
     this.forceScrollTop(false);
@@ -3360,13 +3474,20 @@ Object.assign(app, {
     this.similarSearch = null;
     this.similarScrollPos = 0;
     this.updateBackBtn("search");
-    this.$display("similar-search-badge-wrap", "none");
-    this.$display("search-year-sort-wrap", "none");
-    this.$display("search-input", "");
+    const badge = this.$g("similar-search-badge-wrap");
+    if (badge) badge.style.display = "none";
+    const syWrap = this.$g("search-year-sort-wrap");
+    if (syWrap) syWrap.style.display = "none";
+    const inp = this.$g("search-input");
+    if (inp) inp.style.display = "";
     const goBtn = document.querySelector("#view-search .btn-search-go");
     if (goBtn) goBtn.style.display = "";
-    this.$clear("search-grid");
-    this.restorePreviousSearchState(true);
+    const grid = this.$g("search-grid");
+    if (grid) grid.innerHTML = "";
+    if (typeof this.restorePreviousSearchState === "function")
+      this.restorePreviousSearchState(true);
+    if (typeof this.updateSearchFilterBar === "function")
+      this.updateSearchFilterBar();
   },
   VALID_SEASONS: {
     WINTER: "Winter",
@@ -3771,9 +3892,7 @@ Object.assign(app, {
         "</span>";
     };
     if (type === "movie") {
-      const movieLbl = showInHist
-        ? this.getMovieResumeLabel(id, data)
-        : "Play Movie";
+      const movieLbl = showInHist ? "Resume Movie" : "Play Movie";
       setBtnState(Boolean(showInHist), movieLbl);
       playBtn.onclick = () => app.openWatch(id, type, 1, 1);
       return;
